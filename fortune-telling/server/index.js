@@ -146,7 +146,10 @@ const {
     buildSystemPrompt,
     buildUserPrompt,
     normalizeHistory,
-    normalizeFollowUp
+    normalizeFollowUp,
+    validateQuestion,
+    stripUnclearMark,
+    createUnclearGate
 } = require('../netlify/lib/prompt.js');
 
 const quota = require('../netlify/lib/quota.js');
@@ -250,6 +253,10 @@ app.post('/api/admin', async (req, res) => {
     res.status(result.status).json(result.body);
 });
 
+function invalidQuestion(body) {
+    return validateQuestion(normalizeFollowUp(body && body.followUp) || (body && body.userQuestion));
+}
+
 function interpretMessages(body) {
     const followUp = normalizeFollowUp(body && body.followUp);
     const history = normalizeHistory(body && body.history);
@@ -302,6 +309,11 @@ app.post('/api/interpret', async (req, res) => {
         });
     }
 
+    const invalid = invalidQuestion(req.body);
+    if (invalid) {
+        return res.status(400).json({ success: false, error: invalid, invalidQuestion: true });
+    }
+
     if (!API_CONFIG.apiKey) {
         return res.status(500).json({ 
             success: false, 
@@ -332,13 +344,15 @@ app.post('/api/interpret', async (req, res) => {
         }
 
         const data = await response.json();
-        const interpretation = data.choices[0].message.content;
-        await consumeQuota(guard);
-        await safeRecordUsage(localAnalyticsAdd, { usage: data.usage, messages, output: interpretation });
+        const raw = data.choices[0].message.content;
+        const { unclear, content } = stripUnclearMark(raw);
+        if (!unclear) await consumeQuota(guard);
+        await safeRecordUsage(localAnalyticsAdd, { usage: data.usage, messages, output: raw });
 
         res.json({
             success: true,
-            content: interpretation
+            content,
+            unclear
         });
 
     } catch (error) {
@@ -356,6 +370,11 @@ app.post('/api/interpret-stream', async (req, res) => {
 
     if (!hexagramData || !userQuestion || !yaoResults) {
         return res.status(400).json({ error: '缺少必要参数' });
+    }
+
+    const invalid = invalidQuestion(req.body);
+    if (invalid) {
+        return res.status(400).json({ error: invalid, invalidQuestion: true });
     }
 
     if (!API_CONFIG.apiKey) {
@@ -387,13 +406,20 @@ app.post('/api/interpret-stream', async (req, res) => {
             return res.status(500).json({ error: `API 请求失败: ${response.status}` });
         }
 
-        await consumeQuota(guard);
-
         res.setHeader('Content-Type', 'text/event-stream');
         res.setHeader('Cache-Control', 'no-cache');
         res.setHeader('Connection', 'keep-alive');
         res.setHeader('Access-Control-Allow-Origin', '*');
         res.flushHeaders();
+
+        let consuming = null;
+        const gate = createUnclearGate((unclear) => {
+            if (unclear) res.write(`data: ${JSON.stringify({ unclear: true })}\n\n`);
+            else consuming = consumeQuota(guard);
+        });
+        const emit = (text) => {
+            if (text) res.write(`data: ${JSON.stringify({ content: text })}\n\n`);
+        };
 
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
@@ -413,6 +439,7 @@ app.post('/api/interpret-stream', async (req, res) => {
 
                 const data = trimmedLine.slice(6);
                 if (data === '[DONE]') {
+                    emit(gate.flush());
                     res.write('data: [DONE]\n\n');
                     continue;
                 }
@@ -423,7 +450,7 @@ app.post('/api/interpret-stream', async (req, res) => {
                     const content = parsed.choices?.[0]?.delta?.content;
                     if (content) {
                         output += content;
-                        res.write(`data: ${JSON.stringify({ content })}\n\n`);
+                        emit(gate.push(content));
                     }
                 } catch (e) {
                     // 忽略不完整片段，等待下一次数据
@@ -440,7 +467,7 @@ app.post('/api/interpret-stream', async (req, res) => {
                     const content = parsed.choices?.[0]?.delta?.content;
                     if (content) {
                         output += content;
-                        res.write(`data: ${JSON.stringify({ content })}\n\n`);
+                        emit(gate.push(content));
                     }
                 } catch (e) {
                     // ignore
@@ -448,8 +475,10 @@ app.post('/api/interpret-stream', async (req, res) => {
             }
         }
 
+        emit(gate.flush());
         res.write('data: [DONE]\n\n');
         res.end();
+        await consuming;
         await safeRecordUsage(localAnalyticsAdd, { usage, messages, output });
     } catch (error) {
         console.error('流式解卦请求失败:', error);

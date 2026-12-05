@@ -12,7 +12,9 @@ const {
     buildSystemPrompt,
     buildUserPrompt,
     normalizeHistory,
-    normalizeFollowUp
+    normalizeFollowUp,
+    validateQuestion,
+    createUnclearGate
 } = require('../lib/prompt.js');
 const quota = require('../lib/quota.js');
 const account = require('../lib/account.js');
@@ -72,6 +74,17 @@ export default async (request, context) => {
 
     const followUpText = normalizeFollowUp(followUp);
     const historyNorm = normalizeHistory(history);
+
+    const invalid = validateQuestion(followUpText || userQuestion);
+    if (invalid) {
+        return new Response(JSON.stringify({ error: invalid, invalidQuestion: true }), {
+            status: 400,
+            headers: {
+                'Content-Type': 'application/json',
+                'Access-Control-Allow-Origin': '*'
+            }
+        });
+    }
 
     const quotaStore = quota.blobsStore(getStore);
     const accountStores = account.blobsStores(getStore);
@@ -136,12 +149,22 @@ export default async (request, context) => {
             });
         }
 
-        await quota.safeConsume(quotaStore, ident, verdict, () => account.spendCredit(accountStores, user.id));
-
         // 创建 TransformStream 来处理流式数据
         const { readable, writable } = new TransformStream();
         const writer = writable.getWriter();
         const encoder = new TextEncoder();
+
+        let consuming = null;
+        const gate = createUnclearGate((unclear) => {
+            if (unclear) {
+                writer.write(encoder.encode(`data: ${JSON.stringify({ unclear: true })}\n\n`));
+            } else {
+                consuming = quota.safeConsume(quotaStore, ident, verdict, () => account.spendCredit(accountStores, user.id));
+            }
+        });
+        const emit = async (text) => {
+            if (text) await writer.write(encoder.encode(`data: ${JSON.stringify({ content: text })}\n\n`));
+        };
 
         // 异步处理流式响应
         (async () => {
@@ -170,6 +193,7 @@ export default async (request, context) => {
                         if (trimmedLine.startsWith('data: ')) {
                             const data = trimmedLine.slice(6);
                             if (data === '[DONE]') {
+                                await emit(gate.flush());
                                 await writer.write(encoder.encode('data: [DONE]\n\n'));
                                 continue;
                             }
@@ -179,8 +203,7 @@ export default async (request, context) => {
                                 const content = parsed.choices?.[0]?.delta?.content;
                                 if (content) {
                                     output += content;
-                                    // 发送 SSE 格式的数据
-                                    await writer.write(encoder.encode(`data: ${JSON.stringify({ content })}\n\n`));
+                                    await emit(gate.push(content));
                                 }
                             } catch (e) {
                                 // JSON 解析失败，可能是不完整的数据，忽略
@@ -199,17 +222,19 @@ export default async (request, context) => {
                             const content = parsed.choices?.[0]?.delta?.content;
                             if (content) {
                                 output += content;
-                                await writer.write(encoder.encode(`data: ${JSON.stringify({ content })}\n\n`));
+                                await emit(gate.push(content));
                             }
                         } catch (e) {}
                     }
                 }
                 
+                await emit(gate.flush());
                 await writer.write(encoder.encode('data: [DONE]\n\n'));
             } catch (error) {
                 console.error('流处理错误:', error);
                 await writer.write(encoder.encode(`data: ${JSON.stringify({ error: error.message })}\n\n`));
             } finally {
+                await consuming;
                 await safeRecordUsage(quota.blobsAnalyticsAdd(getStore), { usage, messages, output });
                 await writer.close();
             }

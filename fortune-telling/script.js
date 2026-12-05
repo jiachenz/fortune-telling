@@ -350,14 +350,30 @@ function showPage(pageName) {
 // 事件处理
 // ========================================
 
+function questionError(text) {
+    if (typeof FortunePrompt === 'undefined') return text ? '' : '请写下你想问的事';
+    return FortunePrompt.validateQuestion(text);
+}
+
+function showQuestionHint(message) {
+    const hint = document.querySelector('.question-section .hint-text');
+    if (!hint) return;
+    if (!hint.dataset.defaultText) hint.dataset.defaultText = hint.textContent;
+    hint.textContent = message || hint.dataset.defaultText;
+    hint.classList.toggle('is-error', !!message);
+}
+
 function handleStartClick() {
     const question = elements.userQuestion.value.trim();
-    if (!question) {
+    const error = questionError(question);
+    if (error) {
+        showQuestionHint(error);
         elements.userQuestion.focus();
         elements.userQuestion.classList.add('shake');
         setTimeout(() => elements.userQuestion.classList.remove('shake'), 500);
         return;
     }
+    showQuestionHint('');
     state.userQuestion = question;
     
     if (isMobileDevice) {
@@ -465,11 +481,15 @@ async function fetchAIInterpretation(hexagramData) {
         hexagramData.yaoResults
     );
     
-    if (result.success) {
+    if (result.success && result.unclear) {
+        showUnclearResult(hexagramData, result.content);
+    } else if (result.success) {
         state.currentHexagramData = hexagramData;
         state.currentInterpretation = result.content;
         rendererModule.renderMarkdown(result.content);
         beginFollowUpSession(result.content);
+    } else if (result.invalidQuestion) {
+        showUnclearResult(hexagramData, result.error);
     } else if (result.quotaExceeded) {
         showLocalInterpretation(hexagramData, result.error, result.tier);
     } else if (result.useLocal) {
@@ -494,8 +514,12 @@ async function fetchAIInterpretationStream(hexagramData) {
             rendererModule.appendStreamContent(chunk);
         },
         // onComplete - 完成
-        (fullContent) => {
+        (fullContent, meta) => {
             const finalContent = rendererModule.finishStreamRender();
+            if (meta && meta.unclear) {
+                showUnclearResult(hexagramData, finalContent);
+                return;
+            }
             state.currentHexagramData = hexagramData;
             state.currentInterpretation = finalContent;
             beginFollowUpSession(finalContent);
@@ -507,11 +531,27 @@ async function fetchAIInterpretationStream(hexagramData) {
         }
     );
     
+    if (result.invalidQuestion) {
+        showUnclearResult(hexagramData, result.error);
+        return;
+    }
+
     // 如果流式失败，使用本地解读
     if (!result.success) {
         console.log('流式响应失败，使用本地解读');
         showLocalInterpretation(hexagramData, result.quotaExceeded ? result.error : '', result.tier);
     }
+}
+
+// 所问不清：只给澄清提示，不开追问、不进卦历，引导重新提问
+function showUnclearResult(hexagramData, content) {
+    state.currentHexagramData = hexagramData;
+    state.currentInterpretation = '';
+    rendererModule.renderMarkdown(content);
+    rendererModule.showNotice('所问之事不够具体，本次不计入次数', {
+        label: '重新提问',
+        onClick: handleRestartClick
+    });
 }
 
 function showLocalInterpretation(hexagramData, notice, tier) {
@@ -649,7 +689,9 @@ async function handleFollowUpSubmit(event) {
     if (!state.currentHexagramData) return;
 
     const text = (elements.followupInput && elements.followupInput.value.trim()) || '';
-    if (!text) {
+    const error = questionError(text);
+    if (error) {
+        if (elements.followupLimit) elements.followupLimit.textContent = error;
         if (elements.followupInput) elements.followupInput.focus();
         return;
     }
@@ -670,6 +712,7 @@ async function handleFollowUpSubmit(event) {
     let content = '';
     let ok = false;
     let quotaHit = null;
+    let unclear = false;
 
     try {
         if (config.useProxy && config.useStream) {
@@ -689,6 +732,13 @@ async function handleFollowUpSubmit(event) {
             ok = !!(result && result.success);
             if (ok && !content) content = result.content || rendererModule.getStreamContent();
             if (result && result.quotaExceeded) quotaHit = result;
+            if (result && result.unclear) unclear = true;
+            if (result && result.invalidQuestion) {
+                ok = true;
+                unclear = true;
+                content = result.error;
+                rendererModule.renderFollowUpMarkdown(content);
+            }
         }
 
         if (!ok && !quotaHit) {
@@ -700,6 +750,10 @@ async function handleFollowUpSubmit(event) {
             );
             if (result.success) {
                 content = result.content;
+                unclear = !!result.unclear;
+            } else if (result.invalidQuestion) {
+                content = result.error;
+                unclear = true;
             } else if (result.quotaExceeded) {
                 quotaHit = result;
             } else {
@@ -720,6 +774,11 @@ async function handleFollowUpSubmit(event) {
                 const action = quotaAction(quotaHit.tier);
                 if (action) elements.followupLimit.appendChild(RendererModule.actionButton(action));
             }
+            return;
+        }
+
+        if (unclear) {
+            updateFollowUpLimit();
             return;
         }
 
@@ -981,6 +1040,7 @@ function bindEvents() {
             elements.startBtn.click();
         }
     });
+    elements.userQuestion.addEventListener('input', () => showQuestionHint(''));
     
     // 投掷按钮
     elements.throwBtn.addEventListener('click', handleThrowClick);

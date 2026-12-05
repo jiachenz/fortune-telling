@@ -546,6 +546,11 @@ body {
     font-style: italic;
 }
 
+.hint-text.is-error {
+    color: var(--primary-red);
+    font-style: normal;
+}
+
 /* ========================================
    按钮样式
    ======================================== */

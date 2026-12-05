@@ -59,11 +59,22 @@ exports.handler = async (event, context) => {
         buildSystemPrompt,
         buildUserPrompt,
         normalizeHistory,
-        normalizeFollowUp
+        normalizeFollowUp,
+        validateQuestion,
+        stripUnclearMark
     } = require('../lib/prompt.js');
 
     const followUpText = normalizeFollowUp(followUp);
     const historyNorm = normalizeHistory(history);
+
+    const invalid = validateQuestion(followUpText || userQuestion);
+    if (invalid) {
+        return {
+            statusCode: 400,
+            headers,
+            body: JSON.stringify({ success: false, error: invalid, invalidQuestion: true })
+        };
+    }
 
     const quota = require('../lib/quota.js');
     const account = require('../lib/account.js');
@@ -140,21 +151,24 @@ exports.handler = async (event, context) => {
         }
 
         const data = await response.json();
-        const content = data.choices?.[0]?.message?.content;
+        const raw = data.choices?.[0]?.message?.content;
 
-        if (!content) {
+        if (!raw) {
             throw new Error('AI 返回内容为空');
         }
 
+        const { unclear, content } = stripUnclearMark(raw);
         if (quotaStore && ident) {
-            await quota.safeConsume(quotaStore, ident, verdict, () => account.spendCredit(accountStores, ident.user.id));
-            await safeRecordUsage(quota.blobsAnalyticsAdd(getStore), { usage: data.usage, messages, output: content });
+            if (!unclear) {
+                await quota.safeConsume(quotaStore, ident, verdict, () => account.spendCredit(accountStores, ident.user.id));
+            }
+            await safeRecordUsage(quota.blobsAnalyticsAdd(getStore), { usage: data.usage, messages, output: raw });
         }
 
         return {
             statusCode: 200,
             headers,
-            body: JSON.stringify({ success: true, content })
+            body: JSON.stringify({ success: true, content, unclear })
         };
 
     } catch (error) {
