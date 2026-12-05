@@ -67,18 +67,10 @@ exports.handler = async (event, context) => {
     const followUpText = normalizeFollowUp(followUp);
     const historyNorm = normalizeHistory(history);
 
-    const invalid = validateQuestion(followUpText || userQuestion);
-    if (invalid) {
-        return {
-            statusCode: 400,
-            headers,
-            body: JSON.stringify({ success: false, error: invalid, invalidQuestion: true })
-        };
-    }
-
     const quota = require('../lib/quota.js');
     const account = require('../lib/account.js');
-    const { callUpstream, safeRecordUsage } = require('../lib/usage.js');
+    const { callUpstream, safeRecordUsage, thinkingParams } = require('../lib/usage.js');
+    const { safeRecordQuestion } = require('../lib/question-log.js');
     const { getStore, connectLambda } = require('@netlify/blobs');
     let quotaStore = null;
     let accountStores = null;
@@ -100,6 +92,18 @@ exports.handler = async (event, context) => {
     } catch (e) {
         console.error('限额初始化失败，放行:', e.message);
     }
+    const logQuestion = (stage) => quotaStore && safeRecordQuestion(quota.blobsAnalyticsAdd(getStore), stage);
+
+    const invalid = validateQuestion(followUpText || userQuestion);
+    if (invalid) {
+        await logQuestion('api_reject');
+        return {
+            statusCode: 400,
+            headers,
+            body: JSON.stringify({ success: false, error: invalid, invalidQuestion: true })
+        };
+    }
+
     if (quotaStore && ident) {
         verdict = await quota.safeCheck(quotaStore, ident);
         if (!verdict.allowed) {
@@ -140,7 +144,8 @@ exports.handler = async (event, context) => {
                 model: MODEL_NAME,
                 messages,
                 temperature: 0.7,
-                max_tokens: 16000
+                max_tokens: 16000,
+                ...thinkingParams(ident ? ident.tier : 'anon')
             }
         });
 
@@ -158,6 +163,7 @@ exports.handler = async (event, context) => {
         }
 
         const { unclear, content } = stripUnclearMark(raw);
+        if (unclear) await logQuestion('reading_unclear');
         if (quotaStore && ident) {
             if (!unclear) {
                 await quota.safeConsume(quotaStore, ident, verdict, () => account.spendCredit(accountStores, ident.user.id));

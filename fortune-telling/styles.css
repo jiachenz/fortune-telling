@@ -551,6 +551,17 @@ body {
     font-style: normal;
 }
 
+.hint-text.is-ok {
+    color: #8a6d1d;
+    font-style: normal;
+    letter-spacing: 1px;
+}
+
+#start-btn.is-busy {
+    opacity: 0.75;
+    cursor: wait;
+}
+
 /* ========================================
    按钮样式
    ======================================== */
@@ -1541,6 +1552,19 @@ body {
     gap: 16px;
     padding: 40px;
     color: var(--text-secondary);
+}
+
+.loading-indicator.is-compact {
+    flex-direction: row;
+    gap: 10px;
+    padding: 8px 0;
+    font-size: 14px;
+}
+
+.loading-indicator.is-compact .loading-spinner {
+    width: 18px;
+    height: 18px;
+    border-width: 2px;
 }
 
 .loading-spinner {

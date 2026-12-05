@@ -105,6 +105,41 @@ class ApiModule {
     }
 
     /**
+     * 起卦前预检；无后端、超时或出错时返回 { verdict: 'skip' }，调用方直接进入起卦
+     */
+    async precheck(question) {
+        if (!this.useProxy) return { verdict: 'skip' };
+        try {
+            const controller = new AbortController();
+            const timeoutId = setTimeout(() => controller.abort(), 12000);
+            const response = await fetch(`${this.proxyBase}/precheck`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                signal: controller.signal,
+                body: JSON.stringify({ question, deviceId: this.deviceId() })
+            });
+            clearTimeout(timeoutId);
+            if (!response.ok) return { verdict: 'skip' };
+            return await response.json();
+        } catch (error) {
+            return { verdict: 'skip' };
+        }
+    }
+
+    /**
+     * 前端规则拦截后补记一次计数（不发送所问内容），不等待结果
+     */
+    countRejectedQuestion(kind) {
+        if (!this.useProxy) return;
+        fetch(`${this.proxyBase}/precheck`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            keepalive: true,
+            body: JSON.stringify({ kind, rejectedLocally: true })
+        }).catch(() => {});
+    }
+
+    /**
      * 流式获取解卦
      */
     async getInterpretationStream(hexagramData, userQuestion, yaoResults, onChunk, onComplete, onError, extra = {}) {

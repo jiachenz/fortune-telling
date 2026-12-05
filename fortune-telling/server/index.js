@@ -155,7 +155,9 @@ const {
 const quota = require('../netlify/lib/quota.js');
 const account = require('../netlify/lib/account.js');
 const { createMailer } = require('../netlify/lib/mailer.js');
-const { callUpstream, safeRecordUsage } = require('../netlify/lib/usage.js');
+const { callUpstream, safeRecordUsage, thinkingParams } = require('../netlify/lib/usage.js');
+const { safeRecordQuestion } = require('../netlify/lib/question-log.js');
+const { handlePrecheck } = require('../netlify/lib/precheck.js');
 
 // 与 Blobs 适配器同形状的本地存储，section 对应 .local-data.json 里的一个对象
 function localStore(section) {
@@ -257,6 +259,35 @@ function invalidQuestion(body) {
     return validateQuestion(normalizeFollowUp(body && body.followUp) || (body && body.userQuestion));
 }
 
+function logQuestion(stage) {
+    return safeRecordQuestion(localAnalyticsAdd, stage);
+}
+
+// 起卦前预检（本地版）
+app.post('/api/precheck', async (req, res) => {
+    try {
+        const result = await handlePrecheck({
+            body: req.body,
+            cookie: req.headers.cookie,
+            ip: req.ip,
+            quotaStore: localQuotaStore,
+            accountStores: localAccountStores,
+            analyticsAdd: localAnalyticsAdd,
+            api: {
+                apiBase: API_CONFIG.apiBase,
+                apiKey: API_CONFIG.apiKey,
+                model: process.env.PRECHECK_MODEL_NAME || API_CONFIG.model
+            },
+            timeoutMs: 15000
+        });
+        res.set('Cache-Control', 'no-store');
+        res.status(result.status).json(result.body);
+    } catch (e) {
+        console.error('预检接口异常，放行:', e.message);
+        res.json({ verdict: 'skip' });
+    }
+});
+
 function interpretMessages(body) {
     const followUp = normalizeFollowUp(body && body.followUp);
     const history = normalizeHistory(body && body.history);
@@ -311,6 +342,7 @@ app.post('/api/interpret', async (req, res) => {
 
     const invalid = invalidQuestion(req.body);
     if (invalid) {
+        await logQuestion('api_reject');
         return res.status(400).json({ success: false, error: invalid, invalidQuestion: true });
     }
 
@@ -333,7 +365,8 @@ app.post('/api/interpret', async (req, res) => {
                 model: API_CONFIG.model,
                 messages,
                 temperature: 0.7,
-                max_tokens: 16000
+                max_tokens: 16000,
+                ...thinkingParams(guard.ident.tier)
             }
         });
 
@@ -346,7 +379,8 @@ app.post('/api/interpret', async (req, res) => {
         const data = await response.json();
         const raw = data.choices[0].message.content;
         const { unclear, content } = stripUnclearMark(raw);
-        if (!unclear) await consumeQuota(guard);
+        if (unclear) await logQuestion('reading_unclear');
+        else await consumeQuota(guard);
         await safeRecordUsage(localAnalyticsAdd, { usage: data.usage, messages, output: raw });
 
         res.json({
@@ -374,6 +408,7 @@ app.post('/api/interpret-stream', async (req, res) => {
 
     const invalid = invalidQuestion(req.body);
     if (invalid) {
+        await logQuestion('api_reject');
         return res.status(400).json({ error: invalid, invalidQuestion: true });
     }
 
@@ -396,7 +431,8 @@ app.post('/api/interpret-stream', async (req, res) => {
                 messages,
                 temperature: 0.7,
                 max_tokens: 16000,
-                stream: true
+                stream: true,
+                ...thinkingParams(guard.ident.tier)
             }
         });
 
@@ -413,9 +449,14 @@ app.post('/api/interpret-stream', async (req, res) => {
         res.flushHeaders();
 
         let consuming = null;
+        let unclearReading = false;
         const gate = createUnclearGate((unclear) => {
-            if (unclear) res.write(`data: ${JSON.stringify({ unclear: true })}\n\n`);
-            else consuming = consumeQuota(guard);
+            if (unclear) {
+                unclearReading = true;
+                res.write(`data: ${JSON.stringify({ unclear: true })}\n\n`);
+            } else {
+                consuming = consumeQuota(guard);
+            }
         });
         const emit = (text) => {
             if (text) res.write(`data: ${JSON.stringify({ content: text })}\n\n`);
@@ -479,6 +520,7 @@ app.post('/api/interpret-stream', async (req, res) => {
         res.write('data: [DONE]\n\n');
         res.end();
         await consuming;
+        if (unclearReading) await logQuestion('reading_unclear');
         await safeRecordUsage(localAnalyticsAdd, { usage, messages, output });
     } catch (error) {
         console.error('流式解卦请求失败:', error);

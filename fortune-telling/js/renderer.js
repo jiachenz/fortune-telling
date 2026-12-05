@@ -197,14 +197,18 @@ class RendererModule {
         }
     }
 
-    showLoading() {
-        if (!this.aiResponseElement) return;
-        this.aiResponseElement.innerHTML = `
-            <div class="loading-indicator">
+    static loadingHtml(compact) {
+        return `
+            <div class="loading-indicator${compact ? ' is-compact' : ''}">
                 <div class="loading-spinner"></div>
                 <span>天机推演中...</span>
             </div>
         `;
+    }
+
+    showLoading() {
+        if (!this.aiResponseElement) return;
+        this.aiResponseElement.innerHTML = RendererModule.loadingHtml();
     }
 
     showError(message) {
@@ -240,7 +244,8 @@ class RendererModule {
     initStreamRender() {
         if (!this.aiResponseElement) return;
         this.streamBuffer = '';
-        this.aiResponseElement.innerHTML = '<div class="markdown-content stream-content"></div>';
+        // 加载提示放在流式容器内，首段正文到达时被 appendStreamContent 覆盖（模型思考期间不会留白）
+        this.aiResponseElement.innerHTML = `<div class="markdown-content stream-content">${RendererModule.loadingHtml()}</div>`;
         this.streamContainer = this.aiResponseElement.querySelector('.markdown-content');
         if (typeof marked !== 'undefined') {
             marked.setOptions({ breaks: true, gfm: true });
@@ -295,6 +300,7 @@ class RendererModule {
         label.textContent = '补解';
         const content = document.createElement('div');
         content.className = 'markdown-content stream-content';
+        content.innerHTML = RendererModule.loadingHtml(true);
         wrap.appendChild(label);
         wrap.appendChild(content);
         this.followupThreadElement.appendChild(wrap);

@@ -18,7 +18,8 @@ const {
 } = require('../lib/prompt.js');
 const quota = require('../lib/quota.js');
 const account = require('../lib/account.js');
-const { callUpstream, safeRecordUsage } = require('../lib/usage.js');
+const { callUpstream, safeRecordUsage, thinkingParams } = require('../lib/usage.js');
+const { safeRecordQuestion } = require('../lib/question-log.js');
 const { getStore } = require('@netlify/blobs');
 
 export default async (request, context) => {
@@ -75,8 +76,14 @@ export default async (request, context) => {
     const followUpText = normalizeFollowUp(followUp);
     const historyNorm = normalizeHistory(history);
 
+    const quotaStore = quota.blobsStore(getStore);
+    const accountStores = account.blobsStores(getStore);
+    const user = await account.safeResolveQuotaUser(accountStores, request.headers.get('cookie'));
+    const logQuestion = (stage) => safeRecordQuestion(quota.blobsAnalyticsAdd(getStore), stage);
+
     const invalid = validateQuestion(followUpText || userQuestion);
     if (invalid) {
+        await logQuestion('api_reject');
         return new Response(JSON.stringify({ error: invalid, invalidQuestion: true }), {
             status: 400,
             headers: {
@@ -86,9 +93,6 @@ export default async (request, context) => {
         });
     }
 
-    const quotaStore = quota.blobsStore(getStore);
-    const accountStores = account.blobsStores(getStore);
-    const user = await account.safeResolveQuotaUser(accountStores, request.headers.get('cookie'));
     const ident = quota.buildIdentity({
         deviceId,
         ip: context && context.ip,
@@ -136,7 +140,8 @@ export default async (request, context) => {
                 messages,
                 temperature: 0.7,
                 max_tokens: 100000,
-                stream: true
+                stream: true,
+                ...thinkingParams(ident.tier)
             }
         });
 
@@ -155,8 +160,10 @@ export default async (request, context) => {
         const encoder = new TextEncoder();
 
         let consuming = null;
+        let unclearReading = false;
         const gate = createUnclearGate((unclear) => {
             if (unclear) {
+                unclearReading = true;
                 writer.write(encoder.encode(`data: ${JSON.stringify({ unclear: true })}\n\n`));
             } else {
                 consuming = quota.safeConsume(quotaStore, ident, verdict, () => account.spendCredit(accountStores, user.id));
@@ -235,6 +242,7 @@ export default async (request, context) => {
                 await writer.write(encoder.encode(`data: ${JSON.stringify({ error: error.message })}\n\n`));
             } finally {
                 await consuming;
+                if (unclearReading) await logQuestion('reading_unclear');
                 await safeRecordUsage(quota.blobsAnalyticsAdd(getStore), { usage, messages, output });
                 await writer.close();
             }

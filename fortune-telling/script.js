@@ -355,31 +355,63 @@ function questionError(text) {
     return FortunePrompt.validateQuestion(text);
 }
 
-function showQuestionHint(message) {
+// tone: 'error' 需要修改所问；'ok' 预检通过后的起卦提示
+function showQuestionHint(message, tone) {
     const hint = document.querySelector('.question-section .hint-text');
     if (!hint) return;
     if (!hint.dataset.defaultText) hint.dataset.defaultText = hint.textContent;
     hint.textContent = message || hint.dataset.defaultText;
-    hint.classList.toggle('is-error', !!message);
+    hint.classList.toggle('is-error', !!message && tone !== 'ok');
+    hint.classList.toggle('is-ok', !!message && tone === 'ok');
 }
 
-function handleStartClick() {
+function rejectQuestion(message) {
+    showQuestionHint(message, 'error');
+    elements.userQuestion.focus();
+    elements.userQuestion.classList.add('shake');
+    setTimeout(() => elements.userQuestion.classList.remove('shake'), 500);
+}
+
+function setStartBusy(busy) {
+    const btn = elements.startBtn;
+    const text = btn.querySelector('.btn-text');
+    btn.disabled = busy;
+    btn.classList.toggle('is-busy', busy);
+    if (text) text.textContent = busy ? '正在体会所问…' : '开始占卜';
+}
+
+async function handleStartClick() {
+    if (elements.startBtn.disabled) return;
     const question = elements.userQuestion.value.trim();
     const error = questionError(question);
     if (error) {
-        showQuestionHint(error);
-        elements.userQuestion.focus();
-        elements.userQuestion.classList.add('shake');
-        setTimeout(() => elements.userQuestion.classList.remove('shake'), 500);
+        rejectQuestion(error);
+        if (question && apiModule) apiModule.countRejectedQuestion('reading');
         return;
     }
-    showQuestionHint('');
-    state.userQuestion = question;
-    
+
+    // iOS 的摇一摇权限必须在点击当下申请，不能等预检返回后再申请
     if (isMobileDevice) {
         setupShakeEvent();
     }
-    
+
+    setStartBusy(true);
+    const result = apiModule ? await apiModule.precheck(question) : { verdict: 'skip' };
+    setStartBusy(false);
+
+    if (result.verdict === 'invalid' || result.verdict === 'unclear') {
+        const note = result.charged ? '（本次已计入一次解卦，补充后起卦不再另计）' : '';
+        rejectQuestion((result.message || '') + note);
+        return;
+    }
+
+    state.userQuestion = question;
+    if (result.verdict === 'clear' && result.message) {
+        showQuestionHint(result.message, 'ok');
+        await new Promise((resolve) => setTimeout(resolve, 1600));
+    }
+    showQuestionHint('');
+
     showPage('coin');
     setupCoinCoach();
 }
@@ -691,6 +723,7 @@ async function handleFollowUpSubmit(event) {
     const text = (elements.followupInput && elements.followupInput.value.trim()) || '';
     const error = questionError(text);
     if (error) {
+        apiModule.countRejectedQuestion('followup');
         if (elements.followupLimit) elements.followupLimit.textContent = error;
         if (elements.followupInput) elements.followupInput.focus();
         return;

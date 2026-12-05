@@ -3,6 +3,8 @@
  * 输入 map: { "divinations:2026-08-15": 3, "ev:share_click:total": 2, ... }
  */
 
+const { STAGES: QUESTION_STAGES } = require('./question-log.js');
+
 const EVENTS = [
     'result_view', 'share_open', 'share_click', 'card_generated', 'landing',
     // 免费次数触顶人数（每设备每天每类只记一次，服务端写入）
@@ -10,7 +12,9 @@ const EVENTS = [
     // 账号
     'signup', 'referral_signup', 'redeem',
     // 模型用量（服务端写入，tokens_* 为 token 数之和）
-    'ai_calls', 'ai_calls_est', 'tokens_in', 'tokens_out'
+    'ai_calls', 'ai_calls_est', 'tokens_in', 'tokens_out',
+    // 问题质量（服务端写入，见 question-log.js）
+    ...QUESTION_STAGES.map((s) => `question_${s}`)
 ];
 
 function floatFromEnv(name, fallback) {
@@ -128,8 +132,14 @@ function aggregateFromMap(map) {
         signup: onDay('signup', date),
         redeem: onDay('redeem', date),
         ai_calls: onDay('ai_calls', date),
-        cost_cny: costCny(onDay('tokens_in', date), onDay('tokens_out', date), p)
+        cost_cny: costCny(onDay('tokens_in', date), onDay('tokens_out', date), p),
+        questions: Object.fromEntries(QUESTION_STAGES.map((s) => [s, onDay(`question_${s}`, date)]))
     }));
+
+    const questions = {
+        today: Object.fromEntries(QUESTION_STAGES.map((s) => [s, onDay(`question_${s}`, today)])),
+        total: Object.fromEntries(QUESTION_STAGES.map((s) => [s, eventTotals[`question_${s}`] || 0]))
+    };
 
     const quotaHits = {
         readingToday: onDay('quota_hit_reading', today),
@@ -171,6 +181,7 @@ function aggregateFromMap(map) {
         },
         events: eventTotals,
         quotaHits,
+        questions,
         accounts,
         usage,
         cards,
