@@ -21,6 +21,12 @@ class ApiModule {
         return window.appStorage ? window.appStorage.getDeviceId() : null;
     }
 
+    async invalidQuestionResult(response) {
+        const data = await response.clone().json().catch(() => ({}));
+        if (!data.invalidQuestion) return null;
+        return { success: false, invalidQuestion: true, error: data.error };
+    }
+
     async quotaResult(response) {
         const data = await response.json().catch(() => ({}));
         return {
@@ -99,10 +105,46 @@ class ApiModule {
     }
 
     /**
+     * 起卦前预检；无后端、超时或出错时返回 { verdict: 'skip' }，调用方直接进入起卦
+     */
+    async precheck(question) {
+        if (!this.useProxy) return { verdict: 'skip' };
+        try {
+            const controller = new AbortController();
+            const timeoutId = setTimeout(() => controller.abort(), 12000);
+            const response = await fetch(`${this.proxyBase}/precheck`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                signal: controller.signal,
+                body: JSON.stringify({ question, deviceId: this.deviceId() })
+            });
+            clearTimeout(timeoutId);
+            if (!response.ok) return { verdict: 'skip' };
+            return await response.json();
+        } catch (error) {
+            return { verdict: 'skip' };
+        }
+    }
+
+    /**
+     * 前端规则拦截后补记一次计数（不发送所问内容），不等待结果
+     */
+    countRejectedQuestion(kind) {
+        if (!this.useProxy) return;
+        fetch(`${this.proxyBase}/precheck`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            keepalive: true,
+            body: JSON.stringify({ kind, rejectedLocally: true })
+        }).catch(() => {});
+    }
+
+    /**
      * 流式获取解卦
      */
     async getInterpretationStream(hexagramData, userQuestion, yaoResults, onChunk, onComplete, onError, extra = {}) {
         let fullContent = '';
+        let unclear = false;
         
         try {
             const controller = new AbortController();
@@ -126,6 +168,11 @@ class ApiModule {
 
             if (response.status === 429) {
                 return await this.quotaResult(response);
+            }
+
+            if (response.status === 400) {
+                const invalid = await this.invalidQuestionResult(response);
+                if (invalid) return invalid;
             }
 
             if (!response.ok) {
@@ -157,6 +204,7 @@ class ApiModule {
                         
                         try {
                             const parsed = JSON.parse(data);
+                            if (parsed.unclear) unclear = true;
                             if (parsed.content) {
                                 fullContent += parsed.content;
                                 onChunk(parsed.content, fullContent);
@@ -185,8 +233,8 @@ class ApiModule {
                 }
             }
 
-            onComplete(fullContent);
-            return { success: true, content: fullContent };
+            onComplete(fullContent, { unclear });
+            return { success: true, content: fullContent, unclear };
 
         } catch (error) {
             console.error('流式请求失败:', error);
@@ -203,7 +251,7 @@ class ApiModule {
         let proxyResult = null;
         if (this.useProxy) {
             proxyResult = await this.getInterpretationViaProxy(hexagramData, userQuestion, yaoResults, extra);
-            if (proxyResult.success) return proxyResult;
+            if (proxyResult.success || proxyResult.invalidQuestion) return proxyResult;
         }
 
         if (this.config.apiKey) {
@@ -239,6 +287,10 @@ class ApiModule {
             }
             const data = await response.json();
             
+            if (data.invalidQuestion) {
+                return { success: false, invalidQuestion: true, error: data.error };
+            }
+
             if (data.useLocal) {
                 return { success: false, error: data.error, useLocal: true };
             }
@@ -247,7 +299,7 @@ class ApiModule {
                 throw new Error(data.error || `请求失败: ${response.status}`);
             }
 
-            return { success: true, content: data.content };
+            return { success: true, content: data.content, unclear: !!data.unclear };
 
         } catch (error) {
             const isTimeout = error.name === 'AbortError';
@@ -292,7 +344,12 @@ class ApiModule {
             }
 
             const data = await response.json();
-            return { success: true, content: data.choices[0].message.content };
+            const content = data.choices[0].message.content;
+            if (promptMod) {
+                const stripped = promptMod.stripUnclearMark(content);
+                return { success: true, content: stripped.content, unclear: stripped.unclear };
+            }
+            return { success: true, content };
 
         } catch (error) {
             return { success: false, error: error.message };

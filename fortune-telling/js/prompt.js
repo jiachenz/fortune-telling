@@ -69,13 +69,68 @@
         return String(followUp).trim().slice(0, 500);
     }
 
+    const INVALID_QUESTION_MESSAGE = '心诚则灵，请写下你具体想问的事，例如「这次面试能否通过？」';
+
+    // 只拦明显无意义的输入；语义上含糊的交给模型按 UNCLEAR_MARK 处理
+    function validateQuestion(text) {
+        const raw = String(text == null ? '' : text).trim();
+        const core = raw.replace(/[\s\p{P}\p{S}]/gu, '');
+        if (!core) return INVALID_QUESTION_MESSAGE;
+        if (core.length > 1 && new Set(core).size === 1) return INVALID_QUESTION_MESSAGE;
+        if (/^\d+$/.test(core)) return INVALID_QUESTION_MESSAGE;
+
+        const hanCount = (core.match(/\p{Script=Han}/gu) || []).length;
+        if (hanCount > 0) return hanCount >= 2 ? '' : INVALID_QUESTION_MESSAGE;
+        return raw.split(/\s+/).filter((w) => /\p{L}/u.test(w)).length >= 2 ? '' : INVALID_QUESTION_MESSAGE;
+    }
+
+    const UNCLEAR_MARK = '[[UNCLEAR]]';
+
+    function stripUnclearMark(text) {
+        const s = String(text == null ? '' : text);
+        const t = s.replace(/^\s+/, '');
+        if (!t.startsWith(UNCLEAR_MARK)) return { unclear: false, content: s };
+        return { unclear: true, content: t.slice(UNCLEAR_MARK.length).replace(/^\s+/, '') };
+    }
+
+    // 流式输出时先攒住开头，确认是否带 UNCLEAR_MARK 后再放行；onDecide 只触发一次
+    function createUnclearGate(onDecide) {
+        let pending = '';
+        let decided = false;
+        const decide = () => {
+            const result = stripUnclearMark(pending);
+            decided = true;
+            pending = '';
+            if (onDecide) onDecide(result.unclear);
+            return result.content;
+        };
+        return {
+            push(chunk) {
+                if (decided) return chunk;
+                pending += chunk;
+                const t = pending.replace(/^\s+/, '');
+                if (t.length < UNCLEAR_MARK.length && UNCLEAR_MARK.startsWith(t)) return '';
+                return decide();
+            },
+            flush() {
+                return decided ? '' : decide();
+            }
+        };
+    }
+
     function buildSystemPrompt(options) {
         const followUp = options && options.followUp;
         const followUpExtra = followUp
             ? '\n你正在对同一卦作追问补充，不要重新起卦，也不要改口换成别的卦。只根据原卦和用户新补充的条件作答。篇幅可以比首解短，但结论、时间和依据一样都不能少。'
             : '';
+        const askedPart = followUp ? '【追问／补充条件】' : '【求问之事】';
 
         return `你是一位精通周易六爻的解卦者。解读既要合于易理，也要像一位清醒的顾问。读者大多不懂易经。
+
+先判断所问是否成立：
+- 如果${askedPart}是无意义的字符、单个数字或字母、测试用语、纯打招呼，或者完全看不出想问哪一件具体的事，就不要解卦，也不要套用后面的结构。
+- 这时第一行只输出 ${UNCLEAR_MARK}，然后用两三句话温和地说明没看懂想问什么，请对方写清楚具体的事，并给两个问法示例。总字数不超过一百字。
+- 只要能看出想问的是一件具体的事，哪怕很短（如「考研」「要不要换工作」），就照常解卦，不要输出 ${UNCLEAR_MARK}。
 
 语气与边界：
 - 给倾向，不给判决书。多用「倾向」「较可能」「需留意」「若继续则」，不用「就是」「一定会」「意味着结束」。
@@ -170,6 +225,10 @@ ${board}
         buildUserPrompt,
         normalizeHistory,
         normalizeFollowUp,
-        formatHexagramBlock
+        formatHexagramBlock,
+        validateQuestion,
+        stripUnclearMark,
+        createUnclearGate,
+        UNCLEAR_MARK
     };
 }));

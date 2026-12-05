@@ -12,11 +12,14 @@ const {
     buildSystemPrompt,
     buildUserPrompt,
     normalizeHistory,
-    normalizeFollowUp
+    normalizeFollowUp,
+    validateQuestion,
+    createUnclearGate
 } = require('../lib/prompt.js');
 const quota = require('../lib/quota.js');
 const account = require('../lib/account.js');
-const { callUpstream, safeRecordUsage } = require('../lib/usage.js');
+const { callUpstream, safeRecordUsage, thinkingParams } = require('../lib/usage.js');
+const { safeRecordQuestion } = require('../lib/question-log.js');
 const { getStore } = require('@netlify/blobs');
 
 export default async (request, context) => {
@@ -76,6 +79,20 @@ export default async (request, context) => {
     const quotaStore = quota.blobsStore(getStore);
     const accountStores = account.blobsStores(getStore);
     const user = await account.safeResolveQuotaUser(accountStores, request.headers.get('cookie'));
+    const logQuestion = (stage) => safeRecordQuestion(quota.blobsAnalyticsAdd(getStore), stage);
+
+    const invalid = validateQuestion(followUpText || userQuestion);
+    if (invalid) {
+        await logQuestion('api_reject');
+        return new Response(JSON.stringify({ error: invalid, invalidQuestion: true }), {
+            status: 400,
+            headers: {
+                'Content-Type': 'application/json',
+                'Access-Control-Allow-Origin': '*'
+            }
+        });
+    }
+
     const ident = quota.buildIdentity({
         deviceId,
         ip: context && context.ip,
@@ -123,7 +140,8 @@ export default async (request, context) => {
                 messages,
                 temperature: 0.7,
                 max_tokens: 100000,
-                stream: true
+                stream: true,
+                ...thinkingParams(ident.tier)
             }
         });
 
@@ -136,12 +154,24 @@ export default async (request, context) => {
             });
         }
 
-        await quota.safeConsume(quotaStore, ident, verdict, () => account.spendCredit(accountStores, user.id));
-
         // 创建 TransformStream 来处理流式数据
         const { readable, writable } = new TransformStream();
         const writer = writable.getWriter();
         const encoder = new TextEncoder();
+
+        let consuming = null;
+        let unclearReading = false;
+        const gate = createUnclearGate((unclear) => {
+            if (unclear) {
+                unclearReading = true;
+                writer.write(encoder.encode(`data: ${JSON.stringify({ unclear: true })}\n\n`));
+            } else {
+                consuming = quota.safeConsume(quotaStore, ident, verdict, () => account.spendCredit(accountStores, user.id));
+            }
+        });
+        const emit = async (text) => {
+            if (text) await writer.write(encoder.encode(`data: ${JSON.stringify({ content: text })}\n\n`));
+        };
 
         // 异步处理流式响应
         (async () => {
@@ -170,6 +200,7 @@ export default async (request, context) => {
                         if (trimmedLine.startsWith('data: ')) {
                             const data = trimmedLine.slice(6);
                             if (data === '[DONE]') {
+                                await emit(gate.flush());
                                 await writer.write(encoder.encode('data: [DONE]\n\n'));
                                 continue;
                             }
@@ -179,8 +210,7 @@ export default async (request, context) => {
                                 const content = parsed.choices?.[0]?.delta?.content;
                                 if (content) {
                                     output += content;
-                                    // 发送 SSE 格式的数据
-                                    await writer.write(encoder.encode(`data: ${JSON.stringify({ content })}\n\n`));
+                                    await emit(gate.push(content));
                                 }
                             } catch (e) {
                                 // JSON 解析失败，可能是不完整的数据，忽略
@@ -199,17 +229,20 @@ export default async (request, context) => {
                             const content = parsed.choices?.[0]?.delta?.content;
                             if (content) {
                                 output += content;
-                                await writer.write(encoder.encode(`data: ${JSON.stringify({ content })}\n\n`));
+                                await emit(gate.push(content));
                             }
                         } catch (e) {}
                     }
                 }
                 
+                await emit(gate.flush());
                 await writer.write(encoder.encode('data: [DONE]\n\n'));
             } catch (error) {
                 console.error('流处理错误:', error);
                 await writer.write(encoder.encode(`data: ${JSON.stringify({ error: error.message })}\n\n`));
             } finally {
+                await consuming;
+                if (unclearReading) await logQuestion('reading_unclear');
                 await safeRecordUsage(quota.blobsAnalyticsAdd(getStore), { usage, messages, output });
                 await writer.close();
             }

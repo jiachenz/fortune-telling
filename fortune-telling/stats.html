@@ -89,8 +89,7 @@
             border: 1px solid var(--gold);
         }
         canvas { max-height: 320px; }
-        .empty { color: var(--muted); text-align: center; padding: 24px; }
-    </style>
+        .empty { color: var(--muted); text-align: center; padding: 24px; }    </style>
 </head>
 <body>
     <div class="wrap">
@@ -115,6 +114,10 @@
                 <div class="card">
                     <h3>近 30 日趋势</h3>
                     <canvas id="trend-chart"></canvas>
+                </div>
+                <div class="card">
+                    <h3>近 30 日问题质量</h3>
+                    <canvas id="question-chart"></canvas>
                 </div>
                 <div class="card">
                     <h3>近 30 日成本与账号</h3>
@@ -155,6 +158,35 @@
             return res.json();
         }
 
+        const STAGE_META = {
+            local_reject: { label: '规则拦截', color: '#95a5a6' },
+            api_reject: { label: '接口拦截', color: '#7f8c8d' },
+            precheck_clear: { label: '预检·清楚', color: '#00a86b' },
+            precheck_unclear: { label: '预检·模糊', color: '#e67e22' },
+            precheck_error: { label: '预检失败放行', color: '#c41e3a' },
+            precheck_skip: { label: '未预检放行', color: '#a0c4ff' },
+            reading_unclear: { label: '解卦兜底', color: '#8e44ad' }
+        };
+        function renderQuestionChart(series) {
+            const stages = Object.keys(STAGE_META);
+            charts.push(new Chart(document.getElementById('question-chart'), {
+                type: 'bar',
+                data: {
+                    labels: series.map((s) => s.date.slice(5)),
+                    datasets: stages.map((st) => ({
+                        label: STAGE_META[st].label,
+                        data: series.map((s) => (s.questions || {})[st] || 0),
+                        backgroundColor: STAGE_META[st].color
+                    }))
+                },
+                options: {
+                    responsive: true,
+                    plugins: { legend: { position: 'bottom' } },
+                    scales: { x: { stacked: true }, y: { stacked: true, beginAtZero: true, ticks: { precision: 0 } } }
+                }
+            }));
+        }
+
         function fmtTokens(n) {
             n = n || 0;
             return n >= 10000 ? (n / 10000).toFixed(1) + '万' : String(n);
@@ -165,6 +197,8 @@
             const usage = data.usage || {};
             const today = usage.today || {};
             const total = usage.total || {};
+            const q = (data.questions || {}).today || {};
+            const prechecked = (q.precheck_clear || 0) + (q.precheck_unclear || 0);
             const items = [
                 ['今日求卦', data.divinations.today],
                 ['累计求卦', data.divinations.total],
@@ -176,6 +210,11 @@
                 ['K 因子', data.kpis.kFactorLabel],
                 ['今日解卦次数用完', ((data.quotaHits || {}).readingToday || 0) + ' 人'],
                 ['今日追问次数用完', ((data.quotaHits || {}).followupToday || 0) + ' 人'],
+                ['今日规则拦截', ((q.local_reject || 0) + (q.api_reject || 0)) + ' 次'],
+                ['今日预检（清楚 / 模糊）', (q.precheck_clear || 0) + ' / ' + (q.precheck_unclear || 0)],
+                ['今日预检模糊率', prechecked ? Math.round((q.precheck_unclear || 0) / prechecked * 100) + '%' : '—'],
+                ['今日预检失败放行', (q.precheck_error || 0) + ' 次'],
+                ['今日解卦兜底澄清', (q.reading_unclear || 0) + ' 次'],
                 ['今日新注册', (acc.signupToday || 0) + ' 人'],
                 ['累计注册', (acc.signupTotal || 0) + ' 人（邀请 ' + (acc.referralTotal || 0) + '）'],
                 ['今日兑换码使用', (acc.redeemToday || 0) + ' 次'],
@@ -267,6 +306,7 @@
             destroyCharts();
             renderKpis(data);
             renderTrend(data.series || []);
+            renderQuestionChart(data.series || []);
             renderCost(data);
             renderPie('card-chart', 'card-empty', data.cards);
             renderPie('ref-chart', 'ref-empty', data.refs);

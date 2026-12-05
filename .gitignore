@@ -13,3 +13,6 @@ npm-debug.log*
 
 # Local dev data (counter/analytics fallback store)
 .local-data.json
+
+# Model comparison output (server/compare-models.js)
+compare-output/

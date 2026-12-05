@@ -5,6 +5,8 @@
  * - 首解：每天 readingsPerDay 次；用完后有次数码余额的登录用户继续按次扣减
  * - 追问：同一卦 followupsPerCast 次；每天总量 = (readingsPerDay + 当日次数码首解) × followupsPerCast
  * - 匿名时同一 IP 的上限是单设备的 IP_FACTOR 倍，防止清缓存换 deviceId 绕过，同时给共享网络留余量
+ * - 起卦前预检：判为模糊时按一次首解扣减并记 prepaid，随后那次首解直接抵扣，不再重复扣；
+ *   已有 prepaid 时再判模糊不重复扣。每天预检最多 prechecksPerDay 次，超出不调模型直接放行
  *
  * store 适配器：{ get: async (key) => object|null, set: async (key, object) => void }
  */
@@ -31,7 +33,8 @@ function getLimits(tier) {
         enabled: process.env.QUOTA_DISABLED !== '1',
         tier: name,
         readingsPerDay: intFromEnv(`${t.env}_READINGS_PER_DAY`, t.readings),
-        followupsPerCast: intFromEnv(`${t.env}_FOLLOWUPS_PER_CAST`, t.followups)
+        followupsPerCast: intFromEnv(`${t.env}_FOLLOWUPS_PER_CAST`, t.followups),
+        prechecksPerDay: intFromEnv('QUOTA_PRECHECKS_PER_DAY', 20)
     };
 }
 
@@ -83,7 +86,7 @@ function keysFor(ident) {
 }
 
 function emptyUsage() {
-    return { readings: 0, followups: 0, creditReadings: 0, casts: {}, hits: {} };
+    return { readings: 0, followups: 0, creditReadings: 0, prepaid: 0, prechecks: 0, casts: {}, hits: {} };
 }
 
 async function loadUsage(store, key) {
@@ -123,6 +126,7 @@ async function check(store, ident, limits) {
     const [own, ip] = await Promise.all([loadUsage(store, keys.owner), loadUsage(store, keys.ip)]);
 
     if (ident.kind === 'reading') {
+        if (own && own.prepaid > 0) return { allowed: true, kind: 'reading', prepaid: true };
         const cap = limits.readingsPerDay;
         const overOwn = own && own.readings - own.creditReadings >= cap;
         const overIp = ip && ip.readings >= cap * IP_FACTOR;
@@ -150,6 +154,14 @@ async function check(store, ident, limits) {
  */
 async function consume(store, ident, verdict, spendCredit) {
     const keys = keysFor(ident);
+    if (ident.kind === 'reading' && keys.owner) {
+        const own = await loadUsage(store, keys.owner);
+        if (own.prepaid > 0) {
+            own.prepaid -= 1;
+            await store.set(keys.owner, own);
+            return;
+        }
+    }
     const field = ident.kind === 'reading' ? 'readings' : 'followups';
     const useCredit = !!(verdict && verdict.useCredit);
     await Promise.all([keys.owner, keys.ip].filter(Boolean).map(async (key) => {
@@ -164,6 +176,55 @@ async function consume(store, ident, verdict, spendCredit) {
         await store.set(key, usage);
     }));
     if (useCredit && spendCredit) await spendCredit();
+}
+
+/**
+ * 起卦前预检能否调模型：未超每日预检上限，且首解次数还有（含 prepaid）
+ * @returns {{ allowed: boolean, verdict?: object }} verdict 供 consumePrecheck 使用
+ */
+async function checkPrecheck(store, ident, limits) {
+    limits = limits || getLimits(ident.tier);
+    if (!limits.enabled) return { allowed: true, verdict: { allowed: true, kind: 'reading' } };
+    const own = await loadUsage(store, keysFor(ident).owner);
+    if (own && own.prechecks >= limits.prechecksPerDay) return { allowed: false };
+    const verdict = await check(store, ident, limits);
+    return { allowed: verdict.allowed, verdict };
+}
+
+/**
+ * 预检完成后记账：累计 prechecks；判为模糊且尚无 prepaid 时按一次首解扣减并记 prepaid
+ * @returns {Promise<boolean>} 本次是否扣了次数
+ */
+async function consumePrecheck(store, ident, verdict, unclear, spendCredit) {
+    const key = keysFor(ident).owner;
+    const before = await loadUsage(store, key);
+    const charged = !!unclear && !(before && before.prepaid > 0);
+    if (charged) await consume(store, ident, verdict, spendCredit);
+    if (key) {
+        const usage = await loadUsage(store, key);
+        usage.prechecks += 1;
+        if (charged) usage.prepaid = 1;
+        await store.set(key, usage);
+    }
+    return charged;
+}
+
+async function safeCheckPrecheck(store, ident, limits) {
+    try {
+        return await checkPrecheck(store, ident, limits);
+    } catch (e) {
+        console.error('预检限额检查失败，放行:', e.message);
+        return { allowed: true, verdict: { allowed: true, kind: 'reading' } };
+    }
+}
+
+async function safeConsumePrecheck(store, ident, verdict, unclear, spendCredit) {
+    try {
+        return await consumePrecheck(store, ident, verdict, unclear, spendCredit);
+    } catch (e) {
+        console.error('预检记账失败:', e.message);
+        return false;
+    }
 }
 
 /**
@@ -254,6 +315,10 @@ module.exports = {
     usageToday,
     safeCheck,
     safeConsume,
+    checkPrecheck,
+    consumePrecheck,
+    safeCheckPrecheck,
+    safeConsumePrecheck,
     safeRecordDenied,
     blobsStore,
     blobsAnalyticsAdd,
