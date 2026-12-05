@@ -1933,11 +1933,11 @@ body {
     border-color: var(--primary-red);
 }
 
-/* 宽屏：内容左侧固定侧栏 */
-@media (min-width: 1024px) {
+/* 宽屏：内容左侧固定侧栏；360px 为 #result-page .content-wrapper 半宽，断点需保证侧栏不出屏 */
+@media (min-width: 1140px) {
     .reading-toc {
         top: 140px;
-        left: calc(50% - 300px - 190px);
+        left: calc(50% - 360px - 24px - 160px);
         right: auto;
         width: 160px;
         flex-direction: column;
