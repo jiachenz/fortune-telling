@@ -80,6 +80,8 @@
                     </nav>
                 </div>
 
+                <div id="visit-card" class="visit-card" hidden></div>
+
                 <article id="daily-tip-card" class="daily-tip-card">
                     <div class="daily-tip-heading">
                         <span class="daily-tip-mark" aria-hidden="true">
@@ -205,6 +207,8 @@
                     <p class="throw-hint">少阳、少阴为稳定爻；老阳、老阴为动爻，动爻才会出变卦</p>
                 </div>
 
+                <div class="deep-offer" id="deep-offer" hidden></div>
+
                 <button id="throw-btn" class="primary-btn throw-btn">
                     <span class="btn-text">掷铜钱</span>
                 </button>
@@ -269,6 +273,10 @@
                                 <span>天机推演中...</span>
                             </div>
                         </div>
+
+                        <div class="companion-note" id="companion-note" hidden></div>
+
+                        <div class="deep-cta" id="deep-cta" hidden></div>
 
                         <div class="followup-thread" id="followup-thread"></div>
 
@@ -429,6 +437,15 @@
                     <p class="account-email" id="account-email-display"></p>
                     <div class="account-tier" id="account-tier"></div>
                     <div class="account-usage" id="account-usage"></div>
+
+                    <div class="account-section" id="companion-section" hidden>
+                        <label>长期陪伴</label>
+                        <p class="account-sub" id="companion-desc"></p>
+                        <div class="companion-toggles" id="companion-toggles" hidden>
+                            <label class="companion-toggle"><input type="checkbox" id="companion-memory"> 解卦时参照我的过往卦缘</label>
+                            <label class="companion-toggle"><input type="checkbox" id="companion-mail"> 应期到来时邮件提醒我</label>
+                        </div>
+                    </div>
 
                     <div class="account-section">
                         <label for="redeem-input">兑换码</label>

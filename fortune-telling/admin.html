@@ -206,6 +206,11 @@
                     </table>
                 </div>
                 <p id="users-msg" class="msg"></p>
+                <div class="row" id="users-pager" hidden>
+                    <button id="users-prev" type="button" class="ghost">上一页</button>
+                    <span id="users-page-label" class="sub"></span>
+                    <button id="users-next" type="button" class="ghost">下一页</button>
+                </div>
             </div>
         </div>
     </div>
@@ -293,18 +298,26 @@
             }
         }
 
-        async function loadUsers() {
+        let usersPage = 1;
+
+        async function loadUsers(page) {
             const body = $('users-body');
             try {
-                const { users } = await api('users');
+                const data = await api('users', { page: page || usersPage });
+                usersPage = data.page;
                 body.innerHTML = '';
-                if (!users.length) {
+                if (!data.total) {
                     body.innerHTML = '<tr><td colspan="5" style="color:#777;">还没有注册用户</td></tr>';
+                    $('users-pager').hidden = true;
                     return;
                 }
-                const used = users.filter((u) => u.deepUsed > 0).length;
-                msg('users-msg', `共 ${users.length} 人注册，${used} 人用过深度解读`, true);
-                users.forEach((u) => {
+                msg('users-msg', `共 ${data.total} 人注册，${data.deepUsers} 人用过深度解读`, true);
+                const pager = $('users-pager');
+                pager.hidden = data.pages <= 1;
+                $('users-page-label').textContent = `第 ${data.page} / ${data.pages} 页`;
+                $('users-prev').disabled = data.page <= 1;
+                $('users-next').disabled = data.page >= data.pages;
+                data.users.forEach((u) => {
                     const tr = document.createElement('tr');
                     [u.email, fmtDate(u.createdAt), fmtDate(u.lastLoginAt), String(u.deepUsed), String(u.deepLeft)]
                         .forEach((text) => {
@@ -396,7 +409,9 @@
         });
 
         $('list-btn').addEventListener('click', loadBatches);
-        $('users-btn').addEventListener('click', loadUsers);
+        $('users-btn').addEventListener('click', () => loadUsers(1));
+        $('users-prev').addEventListener('click', () => loadUsers(usersPage - 1));
+        $('users-next').addEventListener('click', () => loadUsers(usersPage + 1));
 
         $('disable-code-btn').addEventListener('click', async () => {
             const code = $('disable-code').value.trim();

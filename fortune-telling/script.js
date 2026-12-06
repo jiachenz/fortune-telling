@@ -361,8 +361,13 @@ function showCompanionNote(lines, action) {
 async function afterReadingSaved() {
     const memoryLine = state.memoryCount ? `✦ 本次解读参照了你的 ${state.memoryCount} 条过往卦缘` : '';
     if (!accountModule || !accountModule.loggedIn() || state.localReading) return;
-    // 会员购买尚未开放，卦缘提示只对已是会员的人显示
-    if (!accountModule.companionLevel()) return;
+    if (!accountModule.companionLevel()) {
+        if (state.readingMode === 'deep') {
+            showCompanionNote(['开通会员后，每次解卦都会记入卦缘，应期到了会回来问你结果。'],
+                { label: '用兑换码开通会员', onClick: () => accountModule.focusRedeem() });
+        }
+        return;
+    }
     const id = state.historyId;
     if (memoryLine) showCompanionNote([memoryLine]);
     // 解卦流在正文后还会提炼卦缘，等它关闭再取，取不到时后端会现场提炼

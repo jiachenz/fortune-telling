@@ -1466,6 +1466,222 @@ body {
     border-radius: 8px;
 }
 
+/* 深度解读：摇卦页的选择 */
+.deep-offer {
+    width: 100%;
+    max-width: 420px;
+    margin: 0 auto 8px;
+    padding: 14px 16px;
+    background: rgba(212, 175, 55, 0.1);
+    border: 1px solid rgba(212, 175, 55, 0.45);
+    border-radius: 12px;
+    text-align: left;
+}
+
+.deep-offer[hidden] {
+    display: none;
+}
+
+.deep-offer.is-chosen {
+    border-color: var(--gold);
+}
+
+.deep-offer-title {
+    margin: 0 0 4px;
+    font-size: 15px;
+    color: var(--gold);
+}
+
+.deep-offer-sub {
+    margin: 0;
+    font-size: 13px;
+    line-height: 1.6;
+    color: rgba(245, 240, 225, 0.75);
+}
+
+.deep-offer-actions {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin-top: 10px;
+}
+
+.deep-offer-btn,
+.deep-cta-btn {
+    padding: 8px 18px;
+    font-family: inherit;
+    font-size: 14px;
+    color: #fff;
+    background: var(--primary-red);
+    border: none;
+    border-radius: 999px;
+    cursor: pointer;
+}
+
+.deep-offer-link {
+    padding: 0;
+    font-family: inherit;
+    font-size: 13px;
+    color: rgba(245, 240, 225, 0.7);
+    background: none;
+    border: none;
+    text-decoration: underline;
+    cursor: pointer;
+}
+
+/* 深度解读：普通解读后的入口 */
+.deep-cta {
+    margin: 20px 0 8px;
+    padding: 16px 18px;
+    background: linear-gradient(135deg, rgba(212, 175, 55, 0.14), rgba(196, 30, 58, 0.06));
+    border: 1px solid rgba(212, 175, 55, 0.4);
+    border-radius: 12px;
+}
+
+.deep-cta[hidden] {
+    display: none;
+}
+
+.deep-cta-title {
+    margin: 0 0 6px;
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--primary-red-dark);
+}
+
+.deep-cta-text {
+    margin: 0 0 8px;
+    font-size: 14px;
+    line-height: 1.7;
+    color: var(--text-primary);
+}
+
+.deep-cta-balance {
+    margin: 0 0 10px;
+    font-size: 13px;
+    color: var(--text-secondary);
+}
+
+/* 长期陪伴：首页的应期回访卡 */
+.visit-card {
+    width: 100%;
+    max-width: 460px;
+    margin: 0 auto;
+    padding: 16px 18px;
+    background: rgba(212, 175, 55, 0.08);
+    border: 1px solid rgba(212, 175, 55, 0.4);
+    border-radius: 12px;
+    text-align: left;
+}
+
+.visit-card[hidden] {
+    display: none;
+}
+
+.visit-kicker {
+    margin: 0 0 4px;
+    font-size: 12px;
+    letter-spacing: 2px;
+    color: var(--gold);
+}
+
+.visit-title {
+    margin: 0 0 4px;
+    font-size: 16px;
+    color: var(--paper-cream, #f5f0e1);
+}
+
+.visit-sub {
+    margin: 0 0 10px;
+    font-size: 13px;
+    line-height: 1.6;
+    color: rgba(245, 240, 225, 0.75);
+}
+
+.visit-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.visit-btn {
+    padding: 6px 14px;
+    font-family: inherit;
+    font-size: 13px;
+    color: #3a2a00;
+    background: var(--gold);
+    border: none;
+    border-radius: 999px;
+    cursor: pointer;
+}
+
+.visit-btn.is-later {
+    color: rgba(245, 240, 225, 0.8);
+    background: transparent;
+    border: 1px solid rgba(212, 175, 55, 0.5);
+}
+
+.visit-note {
+    width: 100%;
+    margin-top: 8px;
+    padding: 6px 10px;
+    font-family: inherit;
+    font-size: 13px;
+    color: var(--paper-cream, #f5f0e1);
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(212, 175, 55, 0.3);
+    border-radius: 8px;
+    box-sizing: border-box;
+}
+
+/* 长期陪伴：解读末尾的卦缘说明 */
+.companion-note {
+    margin: 18px 0 0;
+    padding: 10px 14px;
+    font-size: 13px;
+    line-height: 1.7;
+    color: var(--text-secondary);
+    background: rgba(212, 175, 55, 0.08);
+    border-left: 3px solid var(--gold);
+    border-radius: 0 8px 8px 0;
+}
+
+.companion-note[hidden] {
+    display: none;
+}
+
+.companion-note p {
+    margin: 0;
+}
+
+.companion-note-btn {
+    margin-top: 8px;
+    padding: 4px 14px;
+    font-family: inherit;
+    font-size: 13px;
+    color: #fff;
+    background: var(--primary-red);
+    border: none;
+    border-radius: 999px;
+    cursor: pointer;
+}
+
+/* 我的：长期陪伴开关 */
+.companion-toggles {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 8px;
+}
+
+.companion-toggle {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 14px;
+    color: var(--text-primary);
+}
+
 /* 术语点按解释 */
 .term {
     padding: 0;

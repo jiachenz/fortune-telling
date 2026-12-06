@@ -255,8 +255,7 @@ class AccountModule {
         companionToggles.hidden = c.level !== 'year';
         companionMemory.checked = settings.memory !== false;
         companionMail.checked = settings.mail !== false;
-        // 会员购买尚未开放，非会员先不展示这块，避免看到无法开通的权益
-        companionSection.hidden = !c.level;
+        companionSection.hidden = false;
     }
 
     async saveCompanion() {

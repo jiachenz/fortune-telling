@@ -958,8 +958,6 @@ async function adminUser(req, stores) {
     return ok({ user: adminUserView(user) });
 }
 
-// 爱发电到账回调 handlePaymentWebhook 与购买模块一起，在购买功能上线时再接入
-
 // 注册用户一览：只含邮箱、注册时间与深度解读用量，不含任何所问内容
 async function adminUsers(req, stores) {
     const keys = await stores.accounts.list('u:');
@@ -978,7 +976,16 @@ async function adminUsers(req, stores) {
         });
     }
     users.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-    return ok({ users });
+    const pageSize = 20;
+    const pages = Math.max(1, Math.ceil(users.length / pageSize));
+    const page = Math.min(Math.max(parseInt(req.body.page, 10) || 1, 1), pages);
+    return ok({
+        users: users.slice((page - 1) * pageSize, page * pageSize),
+        page,
+        pages,
+        total: users.length,
+        deepUsers: users.filter((u) => u.deepUsed > 0).length
+    });
 }
 
 const ADMIN_ACTIONS = {
