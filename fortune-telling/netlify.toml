@@ -11,7 +11,7 @@
   node_bundler = "esbuild"
   # 必须外置，否则打包后拿不到 Blobs 运行时上下文（siteID/token）
   external_node_modules = ["@netlify/blobs"]
-  included_files = ["js/prompt.js", "netlify/lib/*.js"]
+  included_files = ["js/prompt.js", "js/najia.js", "netlify/lib/*.js"]
 
 # 指定 Node.js 18（内置 fetch API）
 [build.environment]
@@ -42,7 +42,7 @@
 # API_BASE = "https://api.siliconflow.cn/v1"
 # MODEL_NAME = "Pro/zai-org/GLM-4.7"
 # STATS_TOKEN = "运营看板密钥，访问 /stats.html 时使用"
-# QUOTA_READINGS_PER_DAY = "2"    匿名用户每天 AI 首解次数
+# QUOTA_READINGS_PER_DAY = "1"    匿名用户每天 AI 首解次数
 # QUOTA_FOLLOWUPS_PER_CAST = "1"  匿名用户同一卦追问次数
 # QUOTA_USER_READINGS_PER_DAY / QUOTA_USER_FOLLOWUPS_PER_CAST      登录用户（默认 3 / 3）
 # QUOTA_MEMBER_READINGS_PER_DAY / QUOTA_MEMBER_FOLLOWUPS_PER_CAST  会员（默认 20 / 10）
@@ -58,3 +58,6 @@
 # PRICE_INPUT_PER_M = "0.25"      模型输入单价（美元 / 百万 token），看板成本估算用
 # PRICE_OUTPUT_PER_M = "1.5"      模型输出单价（含思考 token）
 # USD_CNY = "7.2"                 汇率
+# DEEP_SIGNUP_GIFT = "1"          注册赠送深度解读次数（每个账号、每台设备各一次）
+# DEEP_PER_MONTH_MEMBER = "4"     月卡会员每月附送深度解读次数（单次开通 ≥ 30 天才算月卡，7 天等体验码不附送）
+# DEEP_PER_MONTH_YEARLY = "8"     年卡会员（单次开通 ≥ 360 天）每月附送深度解读次数

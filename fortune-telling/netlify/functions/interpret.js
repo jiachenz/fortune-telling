@@ -71,17 +71,19 @@ exports.handler = async (event, context) => {
     const account = require('../lib/account.js');
     const { callUpstream, safeRecordUsage, thinkingParams } = require('../lib/usage.js');
     const { safeRecordQuestion } = require('../lib/question-log.js');
+    const { resolveDeep } = require('../lib/deep.js');
     const { getStore, connectLambda } = require('@netlify/blobs');
     let quotaStore = null;
     let accountStores = null;
     let ident = null;
     let verdict = null;
+    let user = null;
     try {
         connectLambda(event);
         quotaStore = quota.blobsStore(getStore);
         accountStores = account.blobsStores(getStore);
         const hdrs = event.headers || {};
-        const user = await account.safeResolveQuotaUser(accountStores, hdrs.cookie || hdrs.Cookie);
+        user = await account.safeResolveQuotaUser(accountStores, hdrs.cookie || hdrs.Cookie);
         ident = quota.buildIdentity({
             deviceId,
             ip: hdrs['x-nf-client-connection-ip'] || (hdrs['x-forwarded-for'] || '').split(',')[0].trim(),
@@ -104,7 +106,14 @@ exports.handler = async (event, context) => {
         };
     }
 
-    if (quotaStore && ident) {
+    const deep = accountStores
+        ? await resolveDeep(body, accountStores, user, followUpText, quota.blobsAnalyticsAdd(getStore))
+        : { deep: false };
+    if (deep.error) {
+        return { statusCode: deep.error.status, headers, body: JSON.stringify(Object.assign({ success: false }, deep.error.body)) };
+    }
+
+    if (quotaStore && ident && !deep.first) {
         verdict = await quota.safeCheck(quotaStore, ident);
         if (!verdict.allowed) {
             await quota.safeRecordDenied(quotaStore, ident, verdict.kind, quota.blobsAnalyticsBump(getStore));
@@ -122,17 +131,23 @@ exports.handler = async (event, context) => {
         }
     }
 
+    const memory = accountStores && user && !followUpText
+        ? await account.companionMemory(accountStores, user.id)
+        : { text: '', count: 0 };
+
     try {
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), 8000);
 
         const messages = [
-            { role: 'system', content: buildSystemPrompt({ followUp: followUpText }) },
+            { role: 'system', content: buildSystemPrompt({ followUp: followUpText, deep: deep.deep }) },
             {
                 role: 'user',
                 content: buildUserPrompt(hexagramData, userQuestion, yaoResults, {
                     followUp: followUpText,
-                    history: historyNorm
+                    history: historyNorm,
+                    deep: deep.deep,
+                    memory: memory.text
                 })
             }
         ];
@@ -145,7 +160,7 @@ exports.handler = async (event, context) => {
                 messages,
                 temperature: 0.7,
                 max_tokens: 16000,
-                ...thinkingParams(ident ? ident.tier : 'anon')
+                ...thinkingParams(ident ? ident.tier : 'anon', deep.deep)
             }
         });
 
@@ -164,8 +179,9 @@ exports.handler = async (event, context) => {
 
         const { unclear, content } = stripUnclearMark(raw);
         if (unclear) await logQuestion('reading_unclear');
+        if (!unclear && deep.first) await deep.charge();
         if (quotaStore && ident) {
-            if (!unclear) {
+            if (!unclear && !deep.first) {
                 await quota.safeConsume(quotaStore, ident, verdict, () => account.spendCredit(accountStores, ident.user.id));
             }
             await safeRecordUsage(quota.blobsAnalyticsAdd(getStore), { usage: data.usage, messages, output: raw });
@@ -174,7 +190,7 @@ exports.handler = async (event, context) => {
         return {
             statusCode: 200,
             headers,
-            body: JSON.stringify({ success: true, content, unclear })
+            body: JSON.stringify({ success: true, content, unclear, memory: memory.count })
         };
 
     } catch (error) {

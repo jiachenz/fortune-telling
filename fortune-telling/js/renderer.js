@@ -13,6 +13,9 @@ class RendererModule {
         this.followupThreadElement = null;
         this.streamContainer = null;
         this.streamBuffer = '';
+        this.najiaChartElement = null;
+        this.classicCardElement = null;
+        this.classicBodyElement = null;
     }
 
     init(options) {
@@ -22,6 +25,22 @@ class RendererModule {
         this.boardLegendElement = options.boardLegend;
         this.displayQuestionElement = options.displayQuestion;
         this.followupThreadElement = options.followupThread;
+        this.najiaChartElement = options.najiaChart;
+        this.classicCardElement = options.classicCard;
+        this.classicBodyElement = options.classicBody;
+    }
+
+    // 卦名链到对应的原文页；没有该页时退回纯文本
+    guaLink(name, escaped) {
+        const slug = typeof ZHOUYI !== 'undefined' && ZHOUYI.slug && ZHOUYI.slug[name];
+        if (!slug) return escaped;
+        return `<a class="gua-link" href="gua/${slug}" target="_blank" rel="noopener">${escaped}</a>`;
+    }
+
+    // 可点的术语，解释由 Glossary 提供；词不在表里时退回纯文本
+    termButton(term) {
+        if (typeof Glossary === 'undefined' || !Glossary.explain(term)) return this.escapeHtml(term);
+        return `<button type="button" class="term" data-term="${this.escapeHtml(term)}">${this.escapeHtml(term)}</button>`;
     }
 
     escapeHtml(str) {
@@ -77,7 +96,14 @@ class RendererModule {
         const html = typeof marked !== 'undefined'
             ? (marked.setOptions({ breaks: true, gfm: true }), marked.parse(source))
             : this.escapeHtml(source).replace(/\n/g, '<br>');
-        return this.emphasizeGanzhiLabel(RendererModule.emphasizeYiJi(RendererModule.boldLeftoverStars(html)));
+        return this.linkTerms(this.emphasizeGanzhiLabel(RendererModule.emphasizeYiJi(RendererModule.boldLeftoverStars(html))));
+    }
+
+    // 给正文里第一次出现的术语加上点按解释，跳过 HTML 标签内的文字
+    linkTerms(html) {
+        if (typeof Glossary === 'undefined') return html;
+        const seen = this.termSeen || new Set();
+        return String(html).split(/(<[^>]+>)/).map((part) => (part.startsWith('<') ? part : Glossary.link(part, seen))).join('');
     }
 
     yaoClass(yao) {
@@ -117,7 +143,7 @@ class RendererModule {
             <div class="hex-column">
                 <span class="hex-kicker">${this.escapeHtml(kicker)} · ${this.escapeHtml(hint)}</span>
                 <div class="hex-visual">${this.yaoVisualHtml(yaoResults)}</div>
-                <h3 class="hex-name">${name}</h3>
+                <h3 class="hex-name">${this.guaLink(hex && hex.name, name)}</h3>
                 ${trigram ? `<p class="hex-trigram">${trigram}</p>` : ''}
                 ${nature ? `<p class="hex-nature">「${nature}」</p>` : ''}
                 ${this.yaoListHtml(yaoResults)}
@@ -171,6 +197,38 @@ class RendererModule {
         }
 
         this.renderCastMeta(hexagramData);
+        this.renderClassic(hexagramData);
+    }
+
+    // 本卦原文：卦辞、大象、本次动爻的爻辞，有变卦时再加变卦卦辞
+    renderClassic(hexagramData) {
+        const card = this.classicCardElement;
+        const body = this.classicBodyElement;
+        const data = typeof ZHOUYI !== 'undefined' ? ZHOUYI : null;
+        if (!card || !body || !data) return;
+
+        const main = data.get(hexagramData.main && hexagramData.main.name);
+        if (!main) { card.hidden = true; return; }
+
+        const link = (s) => (typeof Glossary !== 'undefined' ? Glossary.link(s, this.termSeen) : this.escapeHtml(s));
+        const row = (label, text, plain) => `
+            <div class="classic-row">
+                <span class="classic-label">${this.escapeHtml(label)}</span>
+                <p class="classic-text">${this.escapeHtml(text)}</p>
+                ${plain ? `<p class="classic-plain">${link(plain)}</p>` : ''}
+            </div>`;
+
+        let html = row('卦辞', main.gua, main.guaPlain) + row('大象', main.image, main.imagePlain);
+        (hexagramData.movingPositions || []).forEach((pos) => {
+            const line = main.lines[pos - 1];
+            if (line) html += row(line.name, line.text, line.plain);
+        });
+
+        const changed = hexagramData.changed && data.get(hexagramData.changed.name);
+        if (changed) html += row('变卦 · ' + changed.name, changed.gua, changed.guaPlain);
+
+        body.innerHTML = html;
+        card.hidden = false;
     }
 
     renderCastMeta(hexagramData) {
@@ -211,6 +269,55 @@ class RendererModule {
         this.aiResponseElement.innerHTML = RendererModule.loadingHtml();
     }
 
+    // 纳甲装卦表，自上爻往下排；chart 为 NajiaModule.build 的结果，传 null 隐藏
+    renderNajiaChart(chart) {
+        const el = this.najiaChartElement;
+        if (!el) return;
+        if (!chart) {
+            el.hidden = true;
+            el.innerHTML = '';
+            return;
+        }
+        const esc = (s) => this.escapeHtml(s);
+        const flags = [];
+        if (chart.sixClash) flags.push('六冲卦');
+        if (chart.sixCombine) flags.push('六合卦');
+        const rows = chart.lines.slice().reverse().map((l) => {
+            const tags = [];
+            if (l.void) tags.push('<span class="najia-tag">空</span>');
+            if (l.monthBreak) tags.push('<span class="najia-tag">破</span>');
+            const mark = l.shi ? '<span class="najia-mark is-shi">世</span>' : (l.ying ? '<span class="najia-mark">应</span>' : '');
+            const change = l.change
+                ? `${esc(l.change.relation)}${esc(l.change.branch)}${esc(l.change.element)}`
+                : '';
+            const hidden = l.hidden
+                ? `<span class="najia-hidden">伏 ${esc(l.hidden.relation)}${esc(l.hidden.branch)}${esc(l.hidden.element)}</span>`
+                : '';
+            return `
+                <tr class="${l.moving ? 'is-moving' : ''}">
+                    <td class="najia-god">${esc(l.god)}</td>
+                    <td class="najia-rel">${esc(l.relation)}<b>${esc(l.branch)}${esc(l.element)}</b>${hidden}</td>
+                    <td class="najia-yao"><span class="najia-line ${l.yang ? 'yang' : 'yin'}${l.moving ? ' moving' : ''}"></span></td>
+                    <td class="najia-mark-cell">${mark}${tags.join('')}</td>
+                    <td class="najia-change">${change ? `→ ${change}` : ''}</td>
+                </tr>
+            `;
+        }).join('');
+        el.innerHTML = `
+            <div class="najia-head">
+                <span class="najia-title">纳甲装卦</span>
+                <span>${esc(chart.palace)}宫（${esc(chart.palaceElement)}）· ${esc(chart.stage)}卦</span>
+                <span>旬空 ${esc(chart.voids.join('、') || '—')}</span>
+                ${flags.map((f) => `<span>${esc(f)}</span>`).join('')}
+            </div>
+            <table class="najia-table">
+                <thead><tr>${['六神', '六亲', '爻', '世应', '变爻'].map((t) => `<th>${this.termButton(t)}</th>`).join('')}</tr></thead>
+                <tbody>${rows}</tbody>
+            </table>
+        `;
+        el.hidden = false;
+    }
+
     showError(message) {
         if (!this.aiResponseElement) return;
         this.aiResponseElement.innerHTML = `
@@ -238,11 +345,13 @@ class RendererModule {
 
     renderMarkdown(text) {
         if (!this.aiResponseElement) return;
+        this.termSeen = new Set();
         this.aiResponseElement.innerHTML = `<div class="markdown-content">${this.parseMarkdown(text, true)}</div>`;
     }
 
     initStreamRender() {
         if (!this.aiResponseElement) return;
+        this.termSeen = new Set();
         this.streamBuffer = '';
         // 加载提示放在流式容器内，首段正文到达时被 appendStreamContent 覆盖（模型思考期间不会留白）
         this.aiResponseElement.innerHTML = `<div class="markdown-content stream-content">${RendererModule.loadingHtml()}</div>`;

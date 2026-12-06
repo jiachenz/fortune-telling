@@ -74,7 +74,13 @@
                         <li><span class="step-num">2</span><span class="step-label" data-step-throw-label>掷六次铜钱</span></li>
                         <li><span class="step-num">3</span><span class="step-label">对照卦象读解读</span></li>
                     </ol>
+                    <nav class="step-links">
+                        <a href="guide.html">怎么解卦</a>
+                        <a href="gua.html">六十四卦</a>
+                    </nav>
                 </div>
+
+                <div id="visit-card" class="visit-card" hidden></div>
 
                 <article id="daily-tip-card" class="daily-tip-card">
                     <div class="daily-tip-heading">
@@ -201,6 +207,8 @@
                     <p class="throw-hint">少阳、少阴为稳定爻；老阳、老阴为动爻，动爻才会出变卦</p>
                 </div>
 
+                <div class="deep-offer" id="deep-offer" hidden></div>
+
                 <button id="throw-btn" class="primary-btn throw-btn">
                     <span class="btn-text">掷铜钱</span>
                 </button>
@@ -244,6 +252,15 @@
                     <div class="hexagram-board" id="hexagram-board"></div>
                     <p class="board-legend" id="board-legend">本卦看处境 · 动爻看转折 · 变卦看趋向</p>
 
+                    <div class="najia-chart" id="najia-chart" hidden></div>
+
+                    <div class="term-pop" id="term-pop" hidden></div>
+
+                    <details class="classic-card" id="classic-card" hidden>
+                        <summary>本卦原文</summary>
+                        <div class="classic-body" id="classic-body"></div>
+                    </details>
+
                     <div class="interpretation-section">
                         <div class="user-question-display">
                             <span class="label">所问之事：</span>
@@ -256,6 +273,10 @@
                                 <span>天机推演中...</span>
                             </div>
                         </div>
+
+                        <div class="companion-note" id="companion-note" hidden></div>
+
+                        <div class="deep-cta" id="deep-cta" hidden></div>
 
                         <div class="followup-thread" id="followup-thread"></div>
 
@@ -393,7 +414,7 @@
 
                 <div id="account-login-view">
                     <h3>登录 / 注册</h3>
-                    <p class="modal-hint">用邮箱验证码登录，无需密码。登录后 AI 解卦次数更多，起过的卦自动存进卦历，换设备也能看。</p>
+                    <p class="modal-hint">用邮箱验证码登录，无需密码。登录后 AI 解卦次数更多，起过的卦自动存进卦历，换设备也能看。新注册即送 1 次深度解读。</p>
                     <p class="account-referral-hint" id="account-referral-hint" hidden>好友邀请你：注册后双方各得 3 天会员</p>
                     <div class="input-group">
                         <label for="account-email">邮箱</label>
@@ -416,6 +437,15 @@
                     <p class="account-email" id="account-email-display"></p>
                     <div class="account-tier" id="account-tier"></div>
                     <div class="account-usage" id="account-usage"></div>
+
+                    <div class="account-section" id="companion-section" hidden>
+                        <label>长期陪伴</label>
+                        <p class="account-sub" id="companion-desc"></p>
+                        <div class="companion-toggles" id="companion-toggles" hidden>
+                            <label class="companion-toggle"><input type="checkbox" id="companion-memory"> 解卦时参照我的过往卦缘</label>
+                            <label class="companion-toggle"><input type="checkbox" id="companion-mail"> 应期到来时邮件提醒我</label>
+                        </div>
+                    </div>
 
                     <div class="account-section">
                         <label for="redeem-input">兑换码</label>
@@ -473,7 +503,10 @@
     <script src="js/analytics.js"></script>
     <script src="js/sound.js"></script>
     <script src="js/ganzhi.js"></script>
+    <script src="js/najia.js"></script>
     <script src="js/prompt.js"></script>
+    <script src="js/zhouyi.js"></script>
+    <script src="js/glossary.js"></script>
     <script src="js/coin.js"></script>
     <script src="js/api.js"></script>
     <script src="js/renderer.js"></script>

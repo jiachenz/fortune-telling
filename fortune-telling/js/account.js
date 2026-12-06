@@ -33,6 +33,9 @@ class AccountModule {
             emailDisplay: $('account-email-display'),
             tier: $('account-tier'),
             usage: $('account-usage'),
+            shopSection: $('shop-section'),
+            shopList: $('shop-list'),
+            shopNote: $('shop-note'),
             redeemInput: $('redeem-input'),
             redeemBtn: $('redeem-btn'),
             redeemMsg: $('redeem-msg'),
@@ -42,7 +45,12 @@ class AccountModule {
             historyBtn: $('history-open-btn'),
             logoutBtn: $('account-logout-btn'),
             historyModal: $('history-modal'),
-            historyList: $('history-list')
+            historyList: $('history-list'),
+            companionSection: $('companion-section'),
+            companionDesc: $('companion-desc'),
+            companionToggles: $('companion-toggles'),
+            companionMemory: $('companion-memory'),
+            companionMail: $('companion-mail')
         };
         this.captureReferral();
         this.bind();
@@ -148,6 +156,16 @@ class AccountModule {
         if (this.loggedIn() && this.el.redeemInput) setTimeout(() => this.el.redeemInput.focus(), 50);
     }
 
+    hasShop() {
+        return !!(this.me && this.me.shop);
+    }
+
+    openShop() {
+        if (!this.hasShop()) return this.focusRedeem();
+        this.open();
+        setTimeout(() => this.el.shopSection.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
+    }
+
     setMsg(el, text, isError) {
         if (!el) return;
         el.textContent = text || '';
@@ -193,7 +211,7 @@ class AccountModule {
         const member = me.tier === 'member';
         const badge = member
             ? `<span class="tier-badge is-member">会员</span><span>有效期至 ${this.formatDate(me.memberUntil)}</span>`
-            : '<span class="tier-badge">免费用户</span><span>用兑换码可开通会员</span>';
+            : `<span class="tier-badge">免费用户</span><span>${me.shop ? '可在下方开通会员' : '用兑换码可开通会员'}</span>`;
         this.el.tier.innerHTML = badge;
 
         const l = me.limits || {};
@@ -201,12 +219,162 @@ class AccountModule {
         const left = Math.max(0, (l.readingsPerDay || 0) - used);
         const lines = [`今日 AI 解卦还剩 <b>${left}</b> / ${l.readingsPerDay || 0} 次，每卦可追问 ${l.followupsPerCast || 0} 次`];
         if (me.credits > 0) lines.push(`次数余额 <b>${me.credits}</b> 次（每日次数用完后自动使用）`);
+        const deep = me.deep;
+        if (deep) {
+            const parts = [];
+            if (deep.monthlyAllowance > 0) parts.push(`本月会员附送 ${deep.monthlyLeft} / ${deep.monthlyAllowance}`);
+            if (deep.credits > 0) parts.push(`余额 ${deep.credits}${deep.free > 0 ? `（含注册赠送 ${deep.free}）` : ''}`);
+            lines.push(`深度解读可用 <b>${deep.total}</b> 次${parts.length ? `：${parts.join('，')}` : '，起卦时可选用'}`);
+        }
         this.el.usage.innerHTML = lines.map((t) => `<p>${t}</p>`).join('');
+        this.renderCompanion();
+        this.renderShop();
 
         this.el.referralDesc.textContent =
             `好友用你的链接注册，双方各得 ${me.referralDaysEach} 天会员。已邀请 ${me.referralCount} 人，` +
             `已获得 ${me.referralDays} / ${me.referralDaysCap} 天。`;
         this.el.referralLink.value = this.referralUrl();
+    }
+
+    companionLevel() {
+        const c = this.me && this.me.companion;
+        return (c && c.level) || null;
+    }
+
+    renderCompanion() {
+        const { companionSection, companionDesc, companionToggles, companionMemory, companionMail } = this.el;
+        if (!companionSection) return;
+        const c = (this.me && this.me.companion) || {};
+        const settings = c.settings || {};
+        const descs = {
+            year: '年卡已开启：每次解卦自动记入卦缘，应期到了回来问你结果并邮件提醒；再起卦时，解读会参照你的过往卦缘。',
+            member: '每次解卦自动记入卦缘，应期到了回来问你结果。升级年卡后，解读会参照你的过往卦缘，并在应期到来时邮件提醒。',
+            none: '开通会员后，每次解卦都会记入卦缘，应期到了回来问你结果；年卡还会参照过往卦缘解卦。'
+        };
+        companionDesc.textContent = descs[c.level] || descs.none;
+        companionToggles.hidden = c.level !== 'year';
+        companionMemory.checked = settings.memory !== false;
+        companionMail.checked = settings.mail !== false;
+        companionSection.hidden = false;
+    }
+
+    async saveCompanion() {
+        const settings = { memory: this.el.companionMemory.checked, mail: this.el.companionMail.checked };
+        try {
+            await this.call('companionSave', settings);
+            if (this.me && this.me.companion) this.me.companion.settings = settings;
+            this.toast('已保存');
+        } catch (e) {
+            this.toast(e.message);
+            this.renderCompanion();
+        }
+    }
+
+    // 解卦后提炼卦缘摘要并登记回访；非会员或失败时返回 null
+    async memoize(id) {
+        if (!this.loggedIn() || !this.companionLevel() || !id) return null;
+        try {
+            return await this.call('historyMemo', { id });
+        } catch (e) {
+            console.warn('卦缘摘要失败:', e.message);
+            return null;
+        }
+    }
+
+    async companionState() {
+        if (!this.loggedIn()) return null;
+        try {
+            return await this.call('companionState');
+        } catch (e) {
+            return null;
+        }
+    }
+
+    answerFollowup(id, outcome, note) {
+        return this.call('companionAnswer', { id, outcome, note });
+    }
+
+    renderShop() {
+        const { shopSection, shopList, shopNote } = this.el;
+        const shop = this.me && this.me.shop;
+        if (!shopSection) return;
+        shopSection.hidden = !shop;
+        if (!shop) return;
+
+        shopList.innerHTML = '';
+        const products = shop.products.filter((p) => p.url);
+        products.forEach((p) => {
+            const item = document.createElement('a');
+            item.className = 'shop-item';
+            item.href = p.url;
+            item.target = '_blank';
+            item.rel = 'noopener';
+            const main = document.createElement('span');
+            main.className = 'shop-item-main';
+            const name = document.createElement('span');
+            name.className = 'shop-item-name';
+            name.textContent = p.name;
+            const desc = document.createElement('span');
+            desc.className = 'shop-item-desc';
+            desc.textContent = p.desc || (p.days ? `${p.days} 天会员` : p.deep ? `${p.deep} 次深度解读` : `${p.credits} 次 AI 解卦`);
+            main.append(name, desc);
+            item.appendChild(main);
+            if (p.price) {
+                const price = document.createElement('span');
+                price.className = 'shop-item-price';
+                price.textContent = `¥${p.price}`;
+                item.appendChild(price);
+            }
+            item.addEventListener('click', () => this.watchPurchase());
+            shopList.appendChild(item);
+        });
+        shopList.hidden = !products.length;
+
+        shopNote.textContent = products.length
+            ? '在爱发电付款后回到本页，几秒内自动到账。'
+            : '购买后会收到兑换码，在下方输入即可开通。';
+        [[shop.buyUrl, products.length ? '购买兑换码（可送朋友）' : '去购买'], [shop.buyUrlIntl, '海外用户购买（信用卡 / PayPal）']]
+            .filter(([url]) => url)
+            .forEach(([url, label]) => {
+                const a = document.createElement('a');
+                a.href = url;
+                a.target = '_blank';
+                a.rel = 'noopener';
+                a.textContent = label;
+                shopNote.append(' ', a);
+            });
+    }
+
+    // 去爱发电付款后切回本页时刷新，到账即提示；回调可能稍晚于用户返回，因此重试几次
+    watchPurchase() {
+        const me = this.me || {};
+        this._purchaseBaseline = { memberUntil: me.memberUntil || 0, credits: me.credits || 0, deep: (me.deep && me.deep.credits) || 0 };
+        if (this._purchaseBound) return;
+        this._purchaseBound = true;
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible' && this._purchaseBaseline) this.checkPurchase();
+        });
+    }
+
+    async checkPurchase() {
+        if (this._checkingPurchase) return;
+        this._checkingPurchase = true;
+        try {
+            for (const wait of [0, 3000, 6000, 10000]) {
+                if (wait) await new Promise((r) => setTimeout(r, wait));
+                const base = this._purchaseBaseline;
+                if (!base) return;
+                const me = await this.refresh();
+                if (me && me.loggedIn && ((me.memberUntil || 0) > base.memberUntil || (me.credits || 0) > base.credits ||
+                    ((me.deep && me.deep.credits) || 0) > base.deep)) {
+                    this._purchaseBaseline = null;
+                    this.toast('已到账，感谢支持');
+                    return;
+                }
+            }
+        } finally {
+            this._checkingPurchase = false;
+        }
     }
 
     // ------------------------------------------
@@ -275,7 +443,9 @@ class AccountModule {
             this.el.verifyBtn.hidden = true;
             await this.refresh();
             this.close();
-            this.toast(data.referred ? '注册成功，已获得 3 天会员' : (data.isNew ? '注册成功，欢迎' : '登录成功'));
+            const gift = data.deepGift && this.me && this.me.deep ? this.me.deep.free : 0;
+            const welcome = data.referred ? '注册成功，已获得 3 天会员' : (data.isNew ? '注册成功，欢迎' : '登录成功');
+            this.toast(gift > 0 ? `${welcome}，送你 ${gift} 次深度解读` : welcome);
         } catch (e) {
             this.setMsg(this.el.loginMsg, e.message, true);
         } finally {
@@ -314,9 +484,13 @@ class AccountModule {
     // 卦历
     // ------------------------------------------
 
+    // 返回是否保存成功
     saveHistory(item) {
-        if (!this.loggedIn() || !item || !item.id) return;
-        this.call('historySave', { item }).catch((e) => console.warn('卦历保存失败:', e.message));
+        if (!this.loggedIn() || !item || !item.id) return Promise.resolve(false);
+        return this.call('historySave', { item }).then(() => true, (e) => {
+            console.warn('卦历保存失败:', e.message);
+            return false;
+        });
     }
 
     async openHistory() {
@@ -359,7 +533,10 @@ class AccountModule {
             q.textContent = s.question;
             const meta = document.createElement('span');
             meta.className = 'history-meta';
-            meta.textContent = this.formatDate(s.ts) + (s.followups ? ` · 追问 ${s.followups} 次` : '');
+            const outcomes = { hit: '应验', partial: '部分应验', miss: '没应验' };
+            const memo = s.memo || {};
+            const status = memo.outcome ? ` · ${outcomes[memo.outcome]}` : (memo.label ? ` · 应期 ${memo.label.split('（')[0]}` : '');
+            meta.textContent = this.formatDate(s.ts) + (s.followups ? ` · 追问 ${s.followups} 次` : '') + status;
             open.append(title, q, meta);
             open.addEventListener('click', () => this.openRecord(s.id));
 
@@ -418,6 +595,10 @@ class AccountModule {
             if (url && window.shareModuleRef) window.shareModuleRef.copyText(url, '邀请链接已复制，发给好友吧');
         });
         el.historyBtn.addEventListener('click', () => this.openHistory());
+        if (el.companionMemory) {
+            el.companionMemory.addEventListener('change', () => this.saveCompanion());
+            el.companionMail.addEventListener('change', () => this.saveCompanion());
+        }
         el.logoutBtn.addEventListener('click', () => this.logout());
 
         const closeHistory = () => el.historyModal.classList.remove('active');

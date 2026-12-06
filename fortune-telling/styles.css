@@ -229,6 +229,29 @@ body {
     margin-right: 2px;
 }
 
+.step-links {
+    display: flex;
+    justify-content: center;
+    gap: 8px;
+    margin-top: 10px;
+    font-size: 14px;
+}
+
+.step-links a {
+    color: var(--gold);
+    text-decoration: none;
+}
+
+.step-links a:hover {
+    color: var(--gold-light, #e8d48b);
+}
+
+.step-links a + a::before {
+    content: '·';
+    margin-right: 8px;
+    color: rgba(212, 175, 55, 0.55);
+}
+
 #welcome-page .content-wrapper {
     gap: 18px;
 }
@@ -1311,6 +1334,16 @@ body {
     outline-offset: 2px;
 }
 
+.gua-link {
+    color: inherit;
+    text-decoration: none;
+    border-bottom: 1px dashed rgba(196, 30, 58, 0.4);
+}
+
+.gua-link:hover {
+    color: var(--primary-red-dark);
+}
+
 .hex-name {
     font-family: 'Ma Shan Zheng', cursive;
     font-size: 28px;
@@ -1431,6 +1464,428 @@ body {
     background: rgba(212, 175, 55, 0.12);
     border: 1px solid rgba(212, 175, 55, 0.45);
     border-radius: 8px;
+}
+
+/* 深度解读：摇卦页的选择 */
+.deep-offer {
+    width: 100%;
+    max-width: 420px;
+    margin: 0 auto 8px;
+    padding: 14px 16px;
+    background: rgba(212, 175, 55, 0.1);
+    border: 1px solid rgba(212, 175, 55, 0.45);
+    border-radius: 12px;
+    text-align: left;
+}
+
+.deep-offer[hidden] {
+    display: none;
+}
+
+.deep-offer.is-chosen {
+    border-color: var(--gold);
+}
+
+.deep-offer-title {
+    margin: 0 0 4px;
+    font-size: 15px;
+    color: var(--gold);
+}
+
+.deep-offer-sub {
+    margin: 0;
+    font-size: 13px;
+    line-height: 1.6;
+    color: rgba(245, 240, 225, 0.75);
+}
+
+.deep-offer-actions {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin-top: 10px;
+}
+
+.deep-offer-btn,
+.deep-cta-btn {
+    padding: 8px 18px;
+    font-family: inherit;
+    font-size: 14px;
+    color: #fff;
+    background: var(--primary-red);
+    border: none;
+    border-radius: 999px;
+    cursor: pointer;
+}
+
+.deep-offer-link {
+    padding: 0;
+    font-family: inherit;
+    font-size: 13px;
+    color: rgba(245, 240, 225, 0.7);
+    background: none;
+    border: none;
+    text-decoration: underline;
+    cursor: pointer;
+}
+
+/* 深度解读：普通解读后的入口 */
+.deep-cta {
+    margin: 20px 0 8px;
+    padding: 16px 18px;
+    background: linear-gradient(135deg, rgba(212, 175, 55, 0.14), rgba(196, 30, 58, 0.06));
+    border: 1px solid rgba(212, 175, 55, 0.4);
+    border-radius: 12px;
+}
+
+.deep-cta[hidden] {
+    display: none;
+}
+
+.deep-cta-title {
+    margin: 0 0 6px;
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--primary-red-dark);
+}
+
+.deep-cta-text {
+    margin: 0 0 8px;
+    font-size: 14px;
+    line-height: 1.7;
+    color: var(--text-primary);
+}
+
+.deep-cta-balance {
+    margin: 0 0 10px;
+    font-size: 13px;
+    color: var(--text-secondary);
+}
+
+/* 长期陪伴：首页的应期回访卡 */
+.visit-card {
+    width: 100%;
+    max-width: 460px;
+    margin: 0 auto;
+    padding: 16px 18px;
+    background: rgba(212, 175, 55, 0.08);
+    border: 1px solid rgba(212, 175, 55, 0.4);
+    border-radius: 12px;
+    text-align: left;
+}
+
+.visit-card[hidden] {
+    display: none;
+}
+
+.visit-kicker {
+    margin: 0 0 4px;
+    font-size: 12px;
+    letter-spacing: 2px;
+    color: var(--gold);
+}
+
+.visit-title {
+    margin: 0 0 4px;
+    font-size: 16px;
+    color: var(--paper-cream, #f5f0e1);
+}
+
+.visit-sub {
+    margin: 0 0 10px;
+    font-size: 13px;
+    line-height: 1.6;
+    color: rgba(245, 240, 225, 0.75);
+}
+
+.visit-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.visit-btn {
+    padding: 6px 14px;
+    font-family: inherit;
+    font-size: 13px;
+    color: #3a2a00;
+    background: var(--gold);
+    border: none;
+    border-radius: 999px;
+    cursor: pointer;
+}
+
+.visit-btn.is-later {
+    color: rgba(245, 240, 225, 0.8);
+    background: transparent;
+    border: 1px solid rgba(212, 175, 55, 0.5);
+}
+
+.visit-note {
+    width: 100%;
+    margin-top: 8px;
+    padding: 6px 10px;
+    font-family: inherit;
+    font-size: 13px;
+    color: var(--paper-cream, #f5f0e1);
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(212, 175, 55, 0.3);
+    border-radius: 8px;
+    box-sizing: border-box;
+}
+
+/* 长期陪伴：解读末尾的卦缘说明 */
+.companion-note {
+    margin: 18px 0 0;
+    padding: 10px 14px;
+    font-size: 13px;
+    line-height: 1.7;
+    color: var(--text-secondary);
+    background: rgba(212, 175, 55, 0.08);
+    border-left: 3px solid var(--gold);
+    border-radius: 0 8px 8px 0;
+}
+
+.companion-note[hidden] {
+    display: none;
+}
+
+.companion-note p {
+    margin: 0;
+}
+
+.companion-note-btn {
+    margin-top: 8px;
+    padding: 4px 14px;
+    font-family: inherit;
+    font-size: 13px;
+    color: #fff;
+    background: var(--primary-red);
+    border: none;
+    border-radius: 999px;
+    cursor: pointer;
+}
+
+/* 我的：长期陪伴开关 */
+.companion-toggles {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 8px;
+}
+
+.companion-toggle {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 14px;
+    color: var(--text-primary);
+}
+
+/* 术语点按解释 */
+.term {
+    padding: 0;
+    border: none;
+    background: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+    border-bottom: 1px dashed var(--gold, #d4af37);
+}
+
+.result-scroll,
+.najia-chart,
+.classic-card {
+    position: relative;
+}
+
+.term-pop {
+    position: absolute;
+    z-index: 30;
+    max-width: 260px;
+    padding: 8px 12px;
+    background: #fffdf8;
+    border: 1px solid rgba(139, 69, 19, 0.35);
+    border-radius: 8px;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+    font-size: 13px;
+    line-height: 1.6;
+    color: var(--text-primary);
+}
+
+.term-pop[hidden] {
+    display: none;
+}
+
+.term-pop b {
+    display: block;
+    margin-bottom: 2px;
+    color: var(--primary-red-dark);
+}
+
+/* 本卦原文卡 */
+.classic-card {
+    margin: 16px 0 4px;
+    border: 1px solid rgba(139, 69, 19, 0.25);
+    border-radius: 10px;
+    background: rgba(255, 250, 240, 0.6);
+}
+
+.classic-card[hidden] {
+    display: none;
+}
+
+.classic-card summary {
+    padding: 10px 14px;
+    font-size: 14px;
+    letter-spacing: 1px;
+    color: var(--primary-red-dark);
+    cursor: pointer;
+    user-select: none;
+}
+
+.classic-body {
+    padding: 0 14px 12px;
+}
+
+.classic-row {
+    padding: 8px 0;
+    border-top: 1px dashed rgba(139, 69, 19, 0.2);
+}
+
+.classic-label {
+    display: block;
+    margin-bottom: 2px;
+    font-size: 12px;
+    letter-spacing: 1px;
+    color: var(--gold-dark, #8b6914);
+}
+
+.classic-text {
+    margin: 0;
+    font-size: 15px;
+    line-height: 1.7;
+    color: var(--text-primary);
+}
+
+.classic-plain {
+    margin: 2px 0 0;
+    font-size: 13px;
+    line-height: 1.7;
+    color: var(--text-secondary);
+}
+
+/* 纳甲装卦表 */
+.najia-chart {
+    margin: 8px 0 4px;
+    padding: 12px 14px;
+    border: 1px solid rgba(139, 69, 19, 0.2);
+    border-radius: 10px;
+    background: rgba(255, 250, 240, 0.5);
+}
+
+.najia-chart[hidden] {
+    display: none;
+}
+
+.najia-head {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 14px;
+    margin-bottom: 8px;
+    font-size: 13px;
+    color: var(--text-secondary);
+}
+
+.najia-title {
+    font-weight: 600;
+    color: var(--primary-red-dark);
+    letter-spacing: 1px;
+}
+
+.najia-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 14px;
+}
+
+.najia-table th {
+    padding: 4px 6px;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--gold-dark, #8b6914);
+    text-align: left;
+    border-bottom: 1px solid rgba(139, 69, 19, 0.25);
+}
+
+.najia-table td {
+    padding: 3px 6px;
+    border-bottom: 1px dashed rgba(139, 69, 19, 0.12);
+}
+
+.najia-table tr.is-moving td {
+    background: rgba(196, 30, 58, 0.05);
+}
+
+.najia-god {
+    color: var(--text-secondary);
+}
+
+.najia-hidden {
+    display: block;
+    font-size: 12px;
+    color: var(--text-secondary);
+}
+
+.najia-line {
+    display: inline-block;
+    width: 46px;
+    height: 8px;
+    border-radius: 2px;
+    background: var(--ink-black, #2c2c2c);
+    vertical-align: middle;
+}
+
+.najia-line.yin {
+    background: linear-gradient(90deg, var(--ink-black, #2c2c2c) 0 38%, transparent 38% 62%, var(--ink-black, #2c2c2c) 62% 100%);
+}
+
+.najia-line.yang.moving {
+    background: var(--primary-red);
+}
+
+.najia-line.yin.moving {
+    background: linear-gradient(90deg, var(--primary-red) 0 38%, transparent 38% 62%, var(--primary-red) 62% 100%);
+}
+
+.najia-mark,
+.najia-tag {
+    display: inline-block;
+    margin-right: 3px;
+    padding: 0 4px;
+    font-size: 11px;
+    border-radius: 3px;
+    border: 1px solid rgba(139, 69, 19, 0.4);
+    color: var(--text-secondary);
+}
+
+.najia-mark {
+    color: var(--text-secondary);
+}
+
+.najia-mark.is-shi {
+    color: #fff;
+    background: var(--primary-red);
+    border-color: var(--primary-red);
+}
+
+.najia-tag {
+    color: var(--primary-red-dark);
+    border-color: var(--primary-red);
+}
+
+.najia-change {
+    color: var(--primary-red-dark);
 }
 
 .followup-thread {
@@ -1779,17 +2234,7 @@ body {
     }
 
     .welcome-steps {
-        flex-direction: column;
-        align-items: flex-start;
-        gap: 10px;
-        width: max-content;
-        max-width: 100%;
-        margin-left: auto;
-        margin-right: auto;
-    }
-
-    .welcome-steps li + li::before {
-        display: none;
+        gap: 4px 8px;
     }
 
     .followup-form {
@@ -2545,7 +2990,7 @@ body {
 .welcome-topbar {
     align-self: stretch;
     display: flex;
-    justify-content: flex-end;
+    justify-content: flex-start;
     margin-bottom: -20px;
 }
 
