@@ -11,6 +11,10 @@ const EVENTS = [
     'quota_hit_reading', 'quota_hit_followup',
     // 账号
     'signup', 'referral_signup', 'redeem',
+    // 付费与深度解读
+    'purchase', 'purchase_unmatched', 'deep_reading',
+    // 长期陪伴：卦缘摘要、回访反馈、应期提醒邮件
+    'companion_memo', 'followup_hit', 'followup_partial', 'followup_miss', 'followup_later', 'reminder_mail',
     // 模型用量（服务端写入，tokens_* 为 token 数之和）
     'ai_calls', 'ai_calls_est', 'tokens_in', 'tokens_out',
     // 问题质量（服务端写入，见 question-log.js）
@@ -131,6 +135,8 @@ function aggregateFromMap(map) {
         quota_hit_followup: onDay('quota_hit_followup', date),
         signup: onDay('signup', date),
         redeem: onDay('redeem', date),
+        purchase: onDay('purchase', date),
+        deep_reading: onDay('deep_reading', date),
         ai_calls: onDay('ai_calls', date),
         cost_cny: costCny(onDay('tokens_in', date), onDay('tokens_out', date), p),
         questions: Object.fromEntries(QUESTION_STAGES.map((s) => [s, onDay(`question_${s}`, date)]))
@@ -151,7 +157,21 @@ function aggregateFromMap(map) {
         signupTotal: eventTotals.signup || 0,
         referralTotal: eventTotals.referral_signup || 0,
         redeemToday: onDay('redeem', today),
-        redeemTotal: eventTotals.redeem || 0
+        redeemTotal: eventTotals.redeem || 0,
+        purchaseToday: onDay('purchase', today),
+        purchaseTotal: eventTotals.purchase || 0,
+        purchaseUnmatchedTotal: eventTotals.purchase_unmatched || 0,
+        deepToday: onDay('deep_reading', today),
+        deepTotal: eventTotals.deep_reading || 0
+    };
+
+    const companion = {
+        memoTotal: eventTotals.companion_memo || 0,
+        hit: eventTotals.followup_hit || 0,
+        partial: eventTotals.followup_partial || 0,
+        miss: eventTotals.followup_miss || 0,
+        later: eventTotals.followup_later || 0,
+        mailTotal: eventTotals.reminder_mail || 0
     };
 
     const usageToday = {
@@ -183,6 +203,7 @@ function aggregateFromMap(map) {
         quotaHits,
         questions,
         accounts,
+        companion,
         usage,
         cards,
         refs,

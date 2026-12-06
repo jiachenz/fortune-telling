@@ -103,8 +103,9 @@
                     <div>
                         <label for="g-type">类型</label>
                         <select id="g-type">
-                            <option value="days">会员天数</option>
+                            <option value="days">会员天数（≥ 360 天为年卡）</option>
                             <option value="credits">AI 解卦次数</option>
+                            <option value="deep">深度解读次数</option>
                         </select>
                     </div>
                     <div>
@@ -178,12 +179,33 @@
                         <label for="u-credits">增加解卦次数</label>
                         <input id="u-credits" type="number" min="0" value="0">
                     </div>
+                    <div>
+                        <label for="u-deep">增加深度解读次数</label>
+                        <input id="u-deep" type="number" min="0" value="0">
+                    </div>
                 </div>
                 <div class="row">
                     <button id="u-grant" type="button">开通</button>
                     <button id="u-lookup" type="button" class="ghost">只查询</button>
                 </div>
                 <p id="u-msg" class="msg"></p>
+            </div>
+
+            <div class="card">
+                <div class="row">
+                    <h3 style="margin:0;">注册用户</h3>
+                    <button id="users-btn" type="button" class="ghost">刷新</button>
+                </div>
+                <p class="sub">只显示邮箱与深度解读用量，不含所问内容。</p>
+                <div style="overflow-x:auto;">
+                    <table>
+                        <thead>
+                            <tr><th>邮箱</th><th>注册时间</th><th>最近登录</th><th>深度解读已用</th><th>剩余</th></tr>
+                        </thead>
+                        <tbody id="users-body"></tbody>
+                    </table>
+                </div>
+                <p id="users-msg" class="msg"></p>
             </div>
         </div>
     </div>
@@ -219,7 +241,9 @@
         }
 
         function typeLabel(b) {
-            return b.type === 'days' ? `会员 ${b.amount} 天` : `解卦 ${b.amount} 次`;
+            if (b.type === 'days') return `会员 ${b.amount} 天`;
+            if (b.type === 'deep') return `深度解读 ${b.amount} 次`;
+            return `解卦 ${b.amount} 次`;
         }
 
         async function loadBatches() {
@@ -269,11 +293,40 @@
             }
         }
 
+        async function loadUsers() {
+            const body = $('users-body');
+            try {
+                const { users } = await api('users');
+                body.innerHTML = '';
+                if (!users.length) {
+                    body.innerHTML = '<tr><td colspan="5" style="color:#777;">还没有注册用户</td></tr>';
+                    return;
+                }
+                const used = users.filter((u) => u.deepUsed > 0).length;
+                msg('users-msg', `共 ${users.length} 人注册，${used} 人用过深度解读`, true);
+                users.forEach((u) => {
+                    const tr = document.createElement('tr');
+                    [u.email, fmtDate(u.createdAt), fmtDate(u.lastLoginAt), String(u.deepUsed), String(u.deepLeft)]
+                        .forEach((text) => {
+                            const td = document.createElement('td');
+                            td.textContent = text;
+                            tr.appendChild(td);
+                        });
+                    body.appendChild(tr);
+                });
+            } catch (e) {
+                msg('users-msg', e.message);
+            }
+        }
+
         function userText(u) {
             const tier = { member: '会员', user: '免费用户' }[u.tier] || u.tier;
+            const deep = u.deep || {};
             return `${u.email} · ${tier}` +
-                (u.memberUntil ? ` · 会员至 ${fmtDate(u.memberUntil)}` : '') +
-                ` · 次数余额 ${u.credits} · 邀请 ${u.referralCount} 人 · 注册于 ${fmtDate(u.createdAt)}`;
+                (u.memberUntil ? ` · 会员至 ${fmtDate(u.memberUntil)}${u.memberPlan === 'year' ? '（年卡）' : ''}` : '') +
+                ` · 次数余额 ${u.credits}` +
+                ` · 深度解读 余额 ${deep.credits || 0}${deep.monthlyAllowance ? `，本月附送剩 ${deep.monthlyLeft} / ${deep.monthlyAllowance}` : ''}` +
+                ` · 邀请 ${u.referralCount} 人 · 注册于 ${fmtDate(u.createdAt)}`;
         }
 
         async function unlock(silent) {
@@ -283,6 +336,7 @@
                 $('gate').hidden = true;
                 $('dash').hidden = false;
                 loadBatches();
+                loadUsers();
             } catch (e) {
                 if (e.unauthorized) sessionStorage.removeItem(TOKEN_KEY);
                 if (!silent) msg('gate-error', e.message);
@@ -300,7 +354,7 @@
         });
 
         $('g-type').addEventListener('change', () => {
-            $('g-amount').value = $('g-type').value === 'days' ? 30 : 20;
+            $('g-amount').value = { days: 30, credits: 20, deep: 1 }[$('g-type').value];
         });
 
         $('g-btn').addEventListener('click', async () => {
@@ -342,6 +396,7 @@
         });
 
         $('list-btn').addEventListener('click', loadBatches);
+        $('users-btn').addEventListener('click', loadUsers);
 
         $('disable-code-btn').addEventListener('click', async () => {
             const code = $('disable-code').value.trim();
@@ -359,7 +414,8 @@
                 const r = await api('grant', {
                     email: $('u-email').value.trim(),
                     days: $('u-days').value,
-                    credits: $('u-credits').value
+                    credits: $('u-credits').value,
+                    deep: $('u-deep').value
                 });
                 msg('u-msg', '已开通：' + userText(r.user), true);
             } catch (e) { msg('u-msg', e.message); }

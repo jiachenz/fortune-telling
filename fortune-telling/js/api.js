@@ -27,6 +27,13 @@ class ApiModule {
         return { success: false, invalidQuestion: true, error: data.error };
     }
 
+    // 深度解读未登录（401）或次数不足（402）
+    async deepRequiredResult(response) {
+        if (response.status !== 401 && response.status !== 402) return null;
+        const data = await response.clone().json().catch(() => ({}));
+        return data.deepRequired ? { success: false, deepRequired: true, error: data.error } : null;
+    }
+
     async quotaResult(response) {
         const data = await response.json().catch(() => ({}));
         return {
@@ -145,6 +152,8 @@ class ApiModule {
     async getInterpretationStream(hexagramData, userQuestion, yaoResults, onChunk, onComplete, onError, extra = {}) {
         let fullContent = '';
         let unclear = false;
+        let memory = 0;
+        let completed = false;
         
         try {
             const controller = new AbortController();
@@ -160,6 +169,8 @@ class ApiModule {
                     yaoResults,
                     history: extra.history,
                     followUp: extra.followUp,
+                    mode: extra.mode,
+                    historyId: extra.historyId,
                     deviceId: this.deviceId()
                 })
             });
@@ -169,6 +180,9 @@ class ApiModule {
             if (response.status === 429) {
                 return await this.quotaResult(response);
             }
+
+            const deepRequired = await this.deepRequiredResult(response);
+            if (deepRequired) return deepRequired;
 
             if (response.status === 400) {
                 const invalid = await this.invalidQuestionResult(response);
@@ -205,6 +219,12 @@ class ApiModule {
                         try {
                             const parsed = JSON.parse(data);
                             if (parsed.unclear) unclear = true;
+                            if (parsed.memory) memory = parsed.memory;
+                            // 正文已结束，连接还会留着给会员提炼卦缘
+                            if (parsed.end && !completed) {
+                                completed = true;
+                                onComplete(fullContent, { unclear, memory });
+                            }
                             if (parsed.content) {
                                 fullContent += parsed.content;
                                 onChunk(parsed.content, fullContent);
@@ -233,10 +253,11 @@ class ApiModule {
                 }
             }
 
-            onComplete(fullContent, { unclear });
-            return { success: true, content: fullContent, unclear };
+            if (!completed) onComplete(fullContent, { unclear, memory });
+            return { success: true, content: fullContent, unclear, memory };
 
         } catch (error) {
+            if (completed) return { success: true, content: fullContent, unclear, memory };
             console.error('流式请求失败:', error);
             const isTimeout = error.name === 'AbortError';
             onError(isTimeout ? 'AI 响应超时' : error.message);
@@ -251,7 +272,7 @@ class ApiModule {
         let proxyResult = null;
         if (this.useProxy) {
             proxyResult = await this.getInterpretationViaProxy(hexagramData, userQuestion, yaoResults, extra);
-            if (proxyResult.success || proxyResult.invalidQuestion) return proxyResult;
+            if (proxyResult.success || proxyResult.invalidQuestion || proxyResult.deepRequired) return proxyResult;
         }
 
         if (this.config.apiKey) {
@@ -277,6 +298,7 @@ class ApiModule {
                     yaoResults,
                     history: extra.history,
                     followUp: extra.followUp,
+                    mode: extra.mode,
                     deviceId: this.deviceId()
                 })
             });
@@ -285,6 +307,8 @@ class ApiModule {
             if (response.status === 429) {
                 return await this.quotaResult(response);
             }
+            const deepRequired = await this.deepRequiredResult(response);
+            if (deepRequired) return deepRequired;
             const data = await response.json();
             
             if (data.invalidQuestion) {
@@ -299,7 +323,7 @@ class ApiModule {
                 throw new Error(data.error || `请求失败: ${response.status}`);
             }
 
-            return { success: true, content: data.content, unclear: !!data.unclear };
+            return { success: true, content: data.content, unclear: !!data.unclear, memory: data.memory || 0 };
 
         } catch (error) {
             const isTimeout = error.name === 'AbortError';

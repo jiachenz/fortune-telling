@@ -18,8 +18,10 @@ const {
 } = require('../lib/prompt.js');
 const quota = require('../lib/quota.js');
 const account = require('../lib/account.js');
+const companion = require('../lib/companion.js');
 const { callUpstream, safeRecordUsage, thinkingParams } = require('../lib/usage.js');
 const { safeRecordQuestion } = require('../lib/question-log.js');
+const { resolveDeep } = require('../lib/deep.js');
 const { getStore } = require('@netlify/blobs');
 
 export default async (request, context) => {
@@ -93,6 +95,14 @@ export default async (request, context) => {
         });
     }
 
+    const deep = await resolveDeep(body, accountStores, user, followUpText, quota.blobsAnalyticsAdd(getStore));
+    if (deep.error) {
+        return new Response(JSON.stringify(deep.error.body), {
+            status: deep.error.status,
+            headers: { 'Content-Type': 'application/json' }
+        });
+    }
+
     const ident = quota.buildIdentity({
         deviceId,
         ip: context && context.ip,
@@ -100,7 +110,7 @@ export default async (request, context) => {
         followUp: followUpText,
         user
     });
-    const verdict = await quota.safeCheck(quotaStore, ident);
+    const verdict = deep.first ? { allowed: true } : await quota.safeCheck(quotaStore, ident);
     if (!verdict.allowed) {
         await quota.safeRecordDenied(quotaStore, ident, verdict.kind, quota.blobsAnalyticsBump(getStore));
         return new Response(JSON.stringify({
@@ -117,18 +127,22 @@ export default async (request, context) => {
         });
     }
 
+    const memory = user && !followUpText ? await account.companionMemory(accountStores, user.id) : { text: '', count: 0 };
+
     try {
         // 调用 AI API（流式）
         const messages = [
             {
                 role: 'system',
-                content: buildSystemPrompt({ followUp: followUpText })
+                content: buildSystemPrompt({ followUp: followUpText, deep: deep.deep })
             },
             {
                 role: 'user',
                 content: buildUserPrompt(hexagramData, userQuestion, yaoResults, {
                     followUp: followUpText,
-                    history: historyNorm
+                    history: historyNorm,
+                    deep: deep.deep,
+                    memory: memory.text
                 })
             }
         ];
@@ -141,7 +155,7 @@ export default async (request, context) => {
                 temperature: 0.7,
                 max_tokens: 100000,
                 stream: true,
-                ...thinkingParams(ident.tier)
+                ...thinkingParams(ident.tier, deep.deep)
             }
         });
 
@@ -166,12 +180,16 @@ export default async (request, context) => {
                 unclearReading = true;
                 writer.write(encoder.encode(`data: ${JSON.stringify({ unclear: true })}\n\n`));
             } else {
-                consuming = quota.safeConsume(quotaStore, ident, verdict, () => account.spendCredit(accountStores, user.id));
+                consuming = deep.first
+                    ? deep.charge()
+                    : quota.safeConsume(quotaStore, ident, verdict, () => account.spendCredit(accountStores, user.id));
             }
         });
         const emit = async (text) => {
             if (text) await writer.write(encoder.encode(`data: ${JSON.stringify({ content: text })}\n\n`));
         };
+
+        if (memory.count) writer.write(encoder.encode(`data: ${JSON.stringify({ memory: memory.count })}\n\n`));
 
         // 异步处理流式响应
         (async () => {
@@ -237,6 +255,14 @@ export default async (request, context) => {
                 
                 await emit(gate.flush());
                 await writer.write(encoder.encode('data: [DONE]\n\n'));
+                await consuming;
+                await writer.write(encoder.encode(`data: ${JSON.stringify({ end: true })}\n\n`));
+                if (user && !followUpText && !unclearReading && output) {
+                    await account.prepareMemo(accountStores, {
+                        llm: companion.defaultLlm(20000),
+                        recordUsage: (info) => safeRecordUsage(quota.blobsAnalyticsAdd(getStore), info)
+                    }, user.id, { historyId: body.historyId, question: userQuestion, interpretation: output, deep: deep.deep });
+                }
             } catch (error) {
                 console.error('流处理错误:', error);
                 await writer.write(encoder.encode(`data: ${JSON.stringify({ error: error.message })}\n\n`));

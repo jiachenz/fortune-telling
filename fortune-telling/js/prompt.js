@@ -5,12 +5,22 @@
 
 (function (root, factory) {
     if (typeof module === 'object' && module.exports) {
-        module.exports = factory();
+        module.exports = factory(require('./najia.js'));
     } else {
-        root.FortunePrompt = factory();
+        root.FortunePrompt = factory(root.NajiaModule);
     }
-}(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+}(typeof globalThis !== 'undefined' ? globalThis : this, function (Najia) {
     const YAO_NAMES = ['初爻', '二爻', '三爻', '四爻', '五爻', '上爻'];
+
+    // 纳甲盘只由本卦 / 变卦二进制与起卦干支推出，不信任客户端传来的其他字段
+    function najiaChart(hexagramData) {
+        if (!Najia || !hexagramData || !hexagramData.main) return null;
+        const binary = String(hexagramData.main.binary || '');
+        if (!/^[01]{6}$/.test(binary)) return null;
+        const changed = hexagramData.changed && String(hexagramData.changed.binary || '');
+        const g = hexagramData.ganzhi || {};
+        return Najia.build(binary, /^[01]{6}$/.test(changed || '') ? changed : null, { month: g.month, day: g.day });
+    }
 
     function formatYaoDetails(yaoResults) {
         return (yaoResults || []).map((yao, i) => {
@@ -20,7 +30,7 @@
         }).join('\n');
     }
 
-    function formatHexagramBlock(hexagramData, yaoResults) {
+    function formatHexagramBlock(hexagramData, yaoResults, options) {
         const main = (hexagramData && hexagramData.main) || {};
         const changed = hexagramData && hexagramData.changed;
         const lines = [`本卦：${main.name || '未知'}`];
@@ -53,6 +63,13 @@
 
         lines.push('六爻详情（从初爻到上爻）：');
         lines.push(formatYaoDetails(yaoResults || (hexagramData && hexagramData.yaoResults)));
+
+        const chart = options && options.deep ? najiaChart(hexagramData) : null;
+        if (chart) {
+            lines.push('');
+            lines.push('【纳甲装卦】（程序按京房八宫排出，以此为准，不要自行改排）');
+            lines.push(Najia.formatText(chart));
+        }
         return lines.join('\n');
     }
 
@@ -124,6 +141,16 @@
             ? '\n你正在对同一卦作追问补充，不要重新起卦，也不要改口换成别的卦。只根据原卦和用户新补充的条件作答。篇幅可以比首解短，但结论、时间和依据一样都不能少。'
             : '';
         const askedPart = followUp ? '【追问／补充条件】' : '【求问之事】';
+        const deepExtra = options && options.deep ? `
+
+这是一份深度解读，盘面附有程序排好的【纳甲装卦】：
+- 一切以装卦为准：宫位、世应、六亲、六神、旬空、伏神、月令旺衰、日辰作用、动爻所化，都直接引用，不要自行改排，也不要编造盘中没有的爻。
+- 先按所问取用神，并说明为什么取它：问工作、考试、官非多取官鬼（考试也看父母），问钱财取妻财，问文书、房屋、长辈取父母，问子女、健康转好、解忧取子孙，问朋友、竞争取兄弟；问自己看世爻，问对方看应爻。感情：男问女取妻财，女问男取官鬼。
+- 用神不上卦时看伏神，说明伏在哪一爻、飞神对它是生是克、能否引出。
+- 判断用神强弱要综合：月令旺相休囚死、日辰生扶冲克、旬空、月破、动静，以及原神（生用神者）与忌神（克用神者）的动静。
+- 动爻要写清它化出了什么，回头生、回头克、化进、化退、化空、化破各意味着什么，对用神是助还是伤。
+- 应期要说明推法：例如旬空者出空之日、月破者填实之月、静而逢冲之日、动而逢合之时、用神值日值月。换算成具体的时间窗口。
+- 篇幅可以长，但每一段都要落到所问之事上，并照样给出白话解释。` : '';
 
         return `你是一位精通周易六爻的解卦者。解读既要合于易理，也要像一位清醒的顾问。读者大多不懂易经。
 
@@ -150,13 +177,15 @@
 格式：
 - 使用 Markdown：## 标题、**加粗**、> 引用、- 列表。标题与加粗必须成对写完整，不要留下单独的 **。
 - 直接输出 Markdown 正文，不要用 \`\`\` 代码块包裹全文；## 后面必须留一个空格再写标题。
-${followUpExtra}`;
+${deepExtra}${followUpExtra}`;
     }
 
     function buildUserPrompt(hexagramData, userQuestion, yaoResults, options) {
         const followUp = normalizeFollowUp(options && options.followUp);
         const history = normalizeHistory(options && options.history);
-        const board = formatHexagramBlock(hexagramData, yaoResults);
+        const deep = !!(options && options.deep);
+        const board = formatHexagramBlock(hexagramData, yaoResults, { deep });
+        const memory = options && options.memory ? `\n${String(options.memory).slice(0, 3000)}\n` : '';
 
         if (followUp) {
             const historyText = history.length
@@ -194,11 +223,53 @@ ${followUp}
 紧扣原问与新条件，不要扩大议题。`;
         }
 
+        if (deep) {
+            return `请根据以下盘面，为求卦者写一份深度解读。
+
+【求问之事】
+${userQuestion}
+${memory}
+【卦盘】
+${board}
+
+请用 Markdown 回答，结构如下：
+## 卦象总览
+两三句：本卦、变卦的气象，宫位与世应，并点出 **起卦日辰**（月建、日辰）的整体气势，明确这是六爻用时，不是排八字。写到「起卦日辰」这四个字时必须加粗。若为六冲、六合卦，说明对此事的含义。
+
+## 用神取法
+说明此问取哪一个六亲为用神、为什么；用神在哪一爻（或伏于哪一爻之下），它的月令旺衰、日辰作用、是否旬空或月破、是动是静。再点出原神与忌神的状态。最后用一句白话说：这件事的「关键力量」眼下是强是弱。
+
+## 世应与动变
+- 世爻代表求问者自己，应爻代表对方或外部环境：各自强弱、彼此生克，对所问意味着什么。
+- 每个动爻：化出了什么、属于回头生克还是进退空破，对用神是助是伤。没有动爻就说明静卦怎么看。
+
+## 结论倾向
+三四句给出明确倾向（偏向成、偏向不成，或取决于什么条件），并说明把握大小与最关键的变数。
+
+## 应期推演
+给出一到两个最可能的时间窗口，每个都写明推法（出空、填实、逢冲、逢合、值日值月等），并换算成「本月下旬」「明年开春」这类说法。
+
+## 情境推演
+- **若主动推进**：较可能出现的走向，以及能看到的信号
+- **若维持现状**：较可能出现的走向，以及能看到的信号
+- 视所问需要，可再加一种情境
+
+## 分阶段行动
+- **本周**：一到两件具体的事
+- **本月**：一到两件
+- **更长远**：一件需要持续留意或准备的事
+
+## 智者箴言
+> 一句紧扣此卦与所问的收束语，不要写成通用鸡汤。
+
+语气温和，避免绝对断言。`;
+        }
+
         return `请根据以下盘面为求卦者解答。
 
 【求问之事】
 ${userQuestion}
-
+${memory}
 【卦盘】
 ${board}
 
@@ -223,6 +294,7 @@ ${board}
     return {
         buildSystemPrompt,
         buildUserPrompt,
+        najiaChart,
         normalizeHistory,
         normalizeFollowUp,
         formatHexagramBlock,

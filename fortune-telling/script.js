@@ -30,7 +30,10 @@ const state = {
     followUpCount: 0,
     followUpBusy: false,
     historyId: null,            // 卦历条目 id（登录后自动保存）
-    historyTs: 0
+    historyTs: 0,
+    deepChosen: false,          // 摇卦页上选了「这卦用深度解读」
+    readingMode: 'basic',       // 当前结果页的解读：basic / deep
+    memoryCount: 0              // 本次解读参照了几条过往卦缘（年卡）
 };
 
 let isMobileDevice = false;
@@ -263,7 +266,29 @@ function initModules() {
         castMeta: elements.castMeta,
         boardLegend: elements.boardLegend,
         displayQuestion: elements.displayQuestion,
-        followupThread: elements.followupThread
+        followupThread: elements.followupThread,
+        najiaChart: document.getElementById('najia-chart'),
+        classicCard: document.getElementById('classic-card'),
+        classicBody: document.getElementById('classic-body')
+    });
+
+    // 术语点按解释：点开一个小气泡，再点别处收起
+    const termPop = document.getElementById('term-pop');
+    document.addEventListener('click', (e) => {
+        const btn = e.target.closest('.term');
+        if (!termPop) return;
+        if (!btn) { termPop.hidden = true; return; }
+        e.stopPropagation();
+        const term = btn.dataset.term;
+        termPop.innerHTML = `<b>${term}</b><span>${Glossary.explain(term)}</span>`;
+        termPop.hidden = false;
+        const host = btn.offsetParent || document.body;
+        if (termPop.parentElement !== host) host.appendChild(termPop);
+        const r = btn.getBoundingClientRect();
+        const h = host.getBoundingClientRect();
+        const left = Math.min(r.left - h.left, h.width - termPop.offsetWidth - 12);
+        termPop.style.top = (r.bottom - h.top + 6) + 'px';
+        termPop.style.left = Math.max(8, left) + 'px';
     });
     
     tocModule = new ReadingTocModule();
@@ -302,20 +327,277 @@ function initModules() {
     });
 }
 
-// 登录状态变化：按账号档位刷新追问上限
+// 登录状态变化：按账号档位刷新追问上限与深度解读入口
 function handleAccountChange(me) {
     if (!me) return;
     apiModule.quotaLimits = accountModule.limits();
     if (state.currentPage === 'result' && elements.followupSection && !elements.followupSection.hidden && !state.followUpBusy) {
         updateFollowUpLimit();
+        renderDeepCta();
+    }
+    if (state.currentPage === 'coin') renderDeepOffer();
+    if (state.currentPage === 'welcome') renderVisitCard();
+}
+
+// ========================================
+// 长期陪伴：解卦后记入卦缘、首页应期回访
+// ========================================
+
+function formatMonthDay(ts) {
+    const d = new Date(ts);
+    return `${d.getMonth() + 1}月${d.getDate()}日`;
+}
+
+function showCompanionNote(lines, action) {
+    const el = document.getElementById('companion-note');
+    if (!el) return;
+    el.innerHTML = '';
+    lines.filter(Boolean).forEach((t) => el.appendChild(makeEl('p', '', t)));
+    if (action) el.appendChild(makeButton(action.label, 'companion-note-btn', action.onClick));
+    el.hidden = !el.childNodes.length;
+}
+
+// 卦历保存成功后调用：会员提炼卦缘并告知何时回访；非会员在深度解读后提示会员可回访
+async function afterReadingSaved() {
+    const memoryLine = state.memoryCount ? `✦ 本次解读参照了你的 ${state.memoryCount} 条过往卦缘` : '';
+    if (!accountModule || !accountModule.loggedIn() || state.localReading) return;
+    // 会员购买尚未开放，卦缘提示只对已是会员的人显示
+    if (!accountModule.companionLevel()) return;
+    const id = state.historyId;
+    if (memoryLine) showCompanionNote([memoryLine]);
+    // 解卦流在正文后还会提炼卦缘，等它关闭再取，取不到时后端会现场提炼
+    if (state.streamClosed) {
+        await Promise.race([state.streamClosed, new Promise((r) => setTimeout(r, 30000))]);
+    }
+    if (id !== state.historyId) return;
+    const data = await accountModule.memoize(id);
+    if (id !== state.historyId || !data || !data.memo) return;
+    const f = data.followup;
+    let visit = '';
+    if (f) {
+        visit = f.label
+            ? `应期在${f.label}，到时会回来问你结果${f.mail ? '，并发邮件提醒你留意' : ''}。`
+            : '一个月后会回来问你结果。';
+    }
+    showCompanionNote([memoryLine, `已记入卦缘：「${data.memo.matter}」。${visit}`]);
+}
+
+async function renderVisitCard() {
+    const el = document.getElementById('visit-card');
+    if (!el) return;
+    const data = accountModule && accountModule.loggedIn() ? await accountModule.companionState() : null;
+    const f = data && data.due && data.due[0];
+    el.innerHTML = '';
+    el.hidden = !f;
+    if (!f) return;
+
+    const note = makeEl('input', 'visit-note');
+    note.type = 'text';
+    note.maxLength = 100;
+    note.placeholder = '补一句发生了什么（选填）';
+
+    const answer = async (outcome) => {
+        el.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+        try {
+            await accountModule.answerFollowup(f.id, outcome, note.value.trim());
+            const year = accountModule.companionLevel() === 'year';
+            accountModule.toast(outcome === 'later'
+                ? '好，过半个月再来问你'
+                : (year ? '已记下，下次解卦会连起来看' : '已记下，谢谢你的反馈'));
+        } catch (e) {
+            accountModule.toast(e.message);
+        }
+        renderVisitCard();
+    };
+
+    const actions = makeEl('div', 'visit-actions');
+    [['hit', '应验了'], ['partial', '部分应验'], ['miss', '没应验'], ['later', '还没结果']].forEach(([key, label]) => {
+        actions.appendChild(makeButton(label, `visit-btn${key === 'later' ? ' is-later' : ''}`, () => answer(key)));
+    });
+
+    el.append(
+        makeEl('p', 'visit-kicker', '应期回访'),
+        makeEl('p', 'visit-title', `你在 ${formatMonthDay(f.ts)} 问过「${f.matter}」`),
+        makeEl('p', 'visit-sub', f.label ? `当时卦断应期在${f.label}，现在怎么样了？` : '过了这些日子，事情怎么样了？'),
+        actions,
+        note
+    );
+}
+
+// ========================================
+// 深度解读
+// ========================================
+
+const DEEP_LOADING_TEXT = '正在纳甲装卦、推演用神与应期，深度解读需要稍长时间…';
+
+function deepBalance() {
+    const me = accountModule && accountModule.me;
+    return me && me.loggedIn && me.deep ? me.deep : null;
+}
+
+function deepBalanceText(deep) {
+    if (deep.free > 0) return `你有 ${deep.free} 次免费深度解读额度`;
+    if (deep.monthlyLeft > 0) return `本月会员附送的深度解读还剩 ${deep.monthlyLeft} 次`;
+    return `你还有 ${deep.total} 次深度解读`;
+}
+
+function deepAvailable() {
+    return !!(apiModule && apiModule.useProxy && accountModule && accountModule.available);
+}
+
+function makeEl(tag, className, text) {
+    const el = document.createElement(tag);
+    if (className) el.className = className;
+    if (text) el.textContent = text;
+    return el;
+}
+
+function makeButton(label, className, onClick) {
+    const btn = makeEl('button', className, label);
+    btn.type = 'button';
+    btn.addEventListener('click', onClick);
+    return btn;
+}
+
+// 摇卦页：有深度额度时问一句这卦要不要用；未登录时提示登录即送
+function renderDeepOffer() {
+    const el = document.getElementById('deep-offer');
+    if (!el) return;
+    el.innerHTML = '';
+    el.classList.remove('is-chosen');
+    el.hidden = true;
+    if (!deepAvailable() || el.dataset.dismissed === '1') return;
+
+    const me = accountModule.me;
+    if (!me || !me.loggedIn) {
+        if (!(me && me.deepSignupGift > 0)) return;
+        const body = makeEl('div', 'deep-offer-body');
+        body.append(
+            makeEl('p', 'deep-offer-title', `登录即送 ${me.deepSignupGift} 次深度解读`),
+            makeEl('p', 'deep-offer-sub', '纳甲装卦、取用神、推演应期，比普通解读更细')
+        );
+        el.append(body, makeButton('登录领取', 'deep-offer-btn', () => accountModule.open()));
+        el.hidden = false;
+        return;
+    }
+
+    const deep = me.deep;
+    if (!deep || !(deep.total > 0)) return;
+
+    if (state.deepChosen) {
+        el.classList.add('is-chosen');
+        el.append(
+            makeEl('p', 'deep-offer-title', '✦ 本卦将使用深度解读'),
+            makeButton('改用普通解读', 'deep-offer-link', () => { state.deepChosen = false; renderDeepOffer(); })
+        );
+        el.hidden = false;
+        return;
+    }
+
+    const body = makeEl('div', 'deep-offer-body');
+    body.append(
+        makeEl('p', 'deep-offer-title', `${deepBalanceText(deep)}，要用在这一卦上吗？`),
+        makeEl('p', 'deep-offer-sub', '深度解读会排出完整纳甲盘，分析用神、世应与动变，推演应期，并给出分阶段建议')
+    );
+    const actions = makeEl('div', 'deep-offer-actions');
+    actions.append(
+        makeButton('这卦用深度解读', 'deep-offer-btn', () => { state.deepChosen = true; renderDeepOffer(); }),
+        makeButton('先用普通解读', 'deep-offer-link', () => { el.dataset.dismissed = '1'; renderDeepOffer(); })
+    );
+    el.append(body, actions);
+    el.hidden = false;
+}
+
+function najiaFor(hexagramData) {
+    return typeof FortunePrompt !== 'undefined' && FortunePrompt.najiaChart ? FortunePrompt.najiaChart(hexagramData) : null;
+}
+
+// 普通解读之后：用本地排出的盘面做引子，引导用深度解读重解同一卦
+function renderDeepCta() {
+    const el = document.getElementById('deep-cta');
+    if (!el) return;
+    el.innerHTML = '';
+    el.hidden = true;
+    if (state.readingMode === 'deep' || !state.currentHexagramData || !deepAvailable()) return;
+
+    const chart = najiaFor(state.currentHexagramData);
+    const names = ['初爻', '二爻', '三爻', '四爻', '五爻', '上爻'];
+    const teaser = chart
+        ? `此卦属${chart.palace}宫${chart.stage}卦，世在${names[chart.shi - 1]}、应在${names[chart.ying - 1]}，旬空${chart.voids.join('、')}` +
+          `${chart.sixClash ? '，且为六冲卦' : ''}${chart.sixCombine ? '，且为六合卦' : ''}。` +
+          '深度解读会据此取用神、看旺衰与动变，推演应期。'
+        : '深度解读会排出完整纳甲盘，取用神、看旺衰与动变，推演应期。';
+
+    const me = accountModule.me;
+    const deep = deepBalance();
+    let action;
+    if (!me || !me.loggedIn) {
+        if (!(me && me.deepSignupGift > 0)) return;
+        action = makeButton(`登录领取 ${me.deepSignupGift} 次免费深度解读`, 'deep-cta-btn', () => accountModule.open());
+    } else if (deep && deep.total > 0) {
+        action = makeButton('用深度解读再解这一卦', 'deep-cta-btn', runDeepOnCurrent);
+    } else {
+        // 购买尚未开放：额度用完只提示即将开放，不给购买入口
+        action = makeEl('p', 'deep-cta-balance', '深度解读的购买即将开放，敬请期待');
+    }
+
+    el.append(
+        makeEl('p', 'deep-cta-title', '想看得更深？'),
+        makeEl('p', 'deep-cta-text', teaser)
+    );
+    if (deep && deep.total > 0) el.appendChild(makeEl('p', 'deep-cta-balance', deepBalanceText(deep)));
+    el.appendChild(action);
+    el.hidden = false;
+}
+
+function setReadingMode(mode, hexagramData) {
+    state.readingMode = mode;
+    if (hexagramData) {
+        if (mode === 'deep') hexagramData.readingMode = 'deep';
+        else delete hexagramData.readingMode;
+    }
+    rendererModule.renderNajiaChart(mode === 'deep' ? najiaFor(hexagramData) : null);
+    if (mode === 'deep') {
+        const cta = document.getElementById('deep-cta');
+        if (cta) cta.hidden = true;
     }
 }
 
-// 次数用完时给出下一步：匿名去登录，登录用户去兑换
+// 在当前这一卦上改用深度解读：卦历同一条目会被深度版覆盖
+async function runDeepOnCurrent() {
+    const hexagramData = state.currentHexagramData;
+    if (!hexagramData) return;
+    resetFollowUpState();
+    setReadingMode('deep', hexagramData);
+    const board = document.getElementById('najia-chart');
+    if (board) board.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    await fetchAIInterpretation(hexagramData);
+}
+
+// 深度解读被拒（未登录 / 次数不足，例如另一台设备刚用掉）：退回普通解读并说明原因
+async function fallbackFromDeep(hexagramData, message) {
+    setReadingMode('basic', hexagramData);
+    await fetchAIInterpretation(hexagramData);
+    rendererModule.showNotice(message + ' 深度解读的购买即将开放，敬请期待');
+}
+
+function readingExtra() {
+    const extra = { historyId: state.historyId };
+    if (state.readingMode === 'deep') extra.mode = 'deep';
+    return extra;
+}
+
+// 次数用完时给出下一步：匿名去登录，登录用户去开通会员，会员去买次数包
 function quotaAction(tier) {
     if (!accountModule || !accountModule.available) return null;
+    const shop = accountModule.hasShop();
     if (tier === 'anon') return { label: '登录，获取更多次数', onClick: () => accountModule.open() };
-    if (tier === 'user') return { label: '输入兑换码开通会员', onClick: () => accountModule.focusRedeem() };
+    if (tier === 'user') {
+        return shop
+            ? { label: '开通会员', onClick: () => accountModule.openShop() }
+            : { label: '输入兑换码开通会员', onClick: () => accountModule.focusRedeem() };
+    }
+    if (tier === 'member' && shop) return { label: '购买次数', onClick: () => accountModule.openShop() };
     return null;
 }
 
@@ -412,8 +694,12 @@ async function handleStartClick() {
     }
     showQuestionHint('');
 
+    state.deepChosen = false;
+    const offer = document.getElementById('deep-offer');
+    if (offer) delete offer.dataset.dismissed;
     showPage('coin');
     setupCoinCoach();
+    renderDeepOffer();
 }
 
 // 首次使用显示「点铜钱」提示；每卦第一掷之前铜钱都会轻微呼吸提示可点
@@ -463,8 +749,11 @@ async function handleHexagramComplete(hexagramData) {
     showPage('result');
     setupReadingGuide();
     resetFollowUpState();
-    
-    rendererModule.showLoading();
+
+    const deep = state.deepChosen && deepAvailable();
+    state.deepChosen = false;
+    setReadingMode(deep ? 'deep' : 'basic', hexagramData);
+    rendererModule.showLoading(deep ? DEEP_LOADING_TEXT : '');
     rendererModule.renderHexagramBoard(hexagramData);
     rendererModule.renderUserQuestion(state.userQuestion);
 
@@ -507,19 +796,25 @@ async function fetchAIInterpretation(hexagramData) {
     }
     
     // 回退到普通请求
+    if (state.readingMode === 'deep') rendererModule.showLoading(DEEP_LOADING_TEXT);
     const result = await apiModule.getInterpretation(
         hexagramData,
         state.userQuestion,
-        hexagramData.yaoResults
+        hexagramData.yaoResults,
+        readingExtra()
     );
     
-    if (result.success && result.unclear) {
+    if (result.deepRequired) {
+        await fallbackFromDeep(hexagramData, result.error);
+    } else if (result.success && result.unclear) {
         showUnclearResult(hexagramData, result.content);
     } else if (result.success) {
         state.currentHexagramData = hexagramData;
         state.currentInterpretation = result.content;
+        state.memoryCount = result.memory || 0;
         rendererModule.renderMarkdown(result.content);
         beginFollowUpSession(result.content);
+        if (state.readingMode === 'deep') accountModule.refresh();
     } else if (result.invalidQuestion) {
         showUnclearResult(hexagramData, result.error);
     } else if (result.quotaExceeded) {
@@ -535,7 +830,10 @@ async function fetchAIInterpretation(hexagramData) {
 
 async function fetchAIInterpretationStream(hexagramData) {
     // 初始化流式渲染
-    rendererModule.initStreamRender();
+    const deep = state.readingMode === 'deep';
+    rendererModule.initStreamRender(deep ? DEEP_LOADING_TEXT : '');
+    let streamClosed;
+    state.streamClosed = new Promise((resolve) => { streamClosed = resolve; });
     
     const result = await apiModule.getInterpretationStream(
         hexagramData,
@@ -554,15 +852,23 @@ async function fetchAIInterpretationStream(hexagramData) {
             }
             state.currentHexagramData = hexagramData;
             state.currentInterpretation = finalContent;
+            state.memoryCount = (meta && meta.memory) || 0;
             beginFollowUpSession(finalContent);
-            console.log('流式响应完成');
+            if (deep) accountModule.refresh();
         },
         // onError - 错误
         (error) => {
             console.error('流式响应错误:', error);
-        }
+        },
+        readingExtra()
     );
+    streamClosed();
     
+    if (result.deepRequired) {
+        await fallbackFromDeep(hexagramData, result.error);
+        return;
+    }
+
     if (result.invalidQuestion) {
         showUnclearResult(hexagramData, result.error);
         return;
@@ -587,6 +893,8 @@ function showUnclearResult(hexagramData, content) {
 }
 
 function showLocalInterpretation(hexagramData, notice, tier) {
+    if (state.readingMode === 'deep') setReadingMode('basic', hexagramData);
+    state.localReading = true;
     const interpretation = apiModule.generateLocalInterpretation(
         hexagramData,
         state.userQuestion,
@@ -601,13 +909,13 @@ function showLocalInterpretation(hexagramData, notice, tier) {
 }
 
 function persistHistory() {
-    if (!accountModule || !state.historyId || !state.currentHexagramData) return;
+    if (!accountModule || !state.historyId || !state.currentHexagramData) return Promise.resolve(false);
     const turns = state.followUpHistory.slice(2);
     const followups = [];
     for (let i = 0; i + 1 < turns.length; i += 2) {
         followups.push({ q: turns[i].content, a: turns[i + 1].content });
     }
-    accountModule.saveHistory({
+    return accountModule.saveHistory({
         id: state.historyId,
         ts: state.historyTs,
         question: state.userQuestion,
@@ -636,6 +944,7 @@ function openHistoryRecord(item) {
     rendererModule.renderHexagramBoard(hexagramData);
     rendererModule.renderUserQuestion(item.question);
     rendererModule.renderMarkdown(state.currentInterpretation);
+    setReadingMode(hexagramData.readingMode === 'deep' ? 'deep' : 'basic', hexagramData);
     beginFollowUpSession(state.currentInterpretation, { persist: false });
 
     (item.followups || []).forEach((f) => {
@@ -668,6 +977,12 @@ function resetFollowUpState() {
     }
     if (elements.followupInput) elements.followupInput.value = '';
     if (elements.followupLimit) elements.followupLimit.textContent = '';
+    const cta = document.getElementById('deep-cta');
+    if (cta) cta.hidden = true;
+    const note = document.getElementById('companion-note');
+    if (note) note.hidden = true;
+    state.memoryCount = 0;
+    state.localReading = false;
 }
 
 function beginFollowUpSession(interpretation, options) {
@@ -677,11 +992,14 @@ function beginFollowUpSession(interpretation, options) {
     ];
     state.followUpCount = 0;
     state.followUpBusy = false;
-    if (!options || options.persist !== false) persistHistory();
+    if (!options || options.persist !== false) {
+        persistHistory().then((saved) => { if (saved) afterReadingSaved(); });
+    }
     if (!elements.followupSection) return;
     elements.followupSection.hidden = false;
     elements.followupSection.classList.remove('is-busy', 'is-capped');
     updateFollowUpLimit();
+    renderDeepCta();
     if (tocModule) tocModule.build();
 }
 
@@ -736,10 +1054,10 @@ async function handleFollowUpSubmit(event) {
     rendererModule.appendFollowUpUser(text);
     rendererModule.initFollowUpStream();
 
-    const extra = {
+    const extra = Object.assign({
         followUp: text,
         history: state.followUpHistory.slice()
-    };
+    }, readingExtra());
 
     const config = apiModule.getConfig();
     let content = '';
@@ -831,6 +1149,7 @@ function handleRestartClick() {
     state.currentHexagramData = null;
     state.currentInterpretation = '';
     resetFollowUpState();
+    setReadingMode('basic', null);
     
     coinModule.reset();
     
@@ -844,6 +1163,7 @@ function handleRestartClick() {
     
     // 返回欢迎页
     showPage('welcome');
+    renderVisitCard();
 }
 
 // 导出长图

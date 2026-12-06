@@ -192,6 +192,15 @@
             return n >= 10000 ? (n / 10000).toFixed(1) + '万' : String(n);
         }
 
+        // 应验率只算有明确结果的回访（应验 + 部分应验 计为应验）
+        function companionLabel(c) {
+            c = c || {};
+            const answered = (c.hit || 0) + (c.partial || 0) + (c.miss || 0);
+            const rate = answered ? Math.round(((c.hit || 0) + (c.partial || 0)) / answered * 100) + '%' : '—';
+            return '应验 ' + (c.hit || 0) + ' / 部分 ' + (c.partial || 0) + ' / 未应 ' + (c.miss || 0) +
+                '（应验率 ' + rate + '；摘要 ' + (c.memoTotal || 0) + '，提醒邮件 ' + (c.mailTotal || 0) + '）';
+        }
+
         function renderKpis(data) {
             const acc = data.accounts || {};
             const usage = data.usage || {};
@@ -218,6 +227,9 @@
                 ['今日新注册', (acc.signupToday || 0) + ' 人'],
                 ['累计注册', (acc.signupTotal || 0) + ' 人（邀请 ' + (acc.referralTotal || 0) + '）'],
                 ['今日兑换码使用', (acc.redeemToday || 0) + ' 次'],
+                ['今日深度解读', (acc.deepToday || 0) + ' 次（累计 ' + (acc.deepTotal || 0) + '）'],
+                ['今日购买', (acc.purchaseToday || 0) + ' 单（累计 ' + (acc.purchaseTotal || 0) + '，待人工 ' + (acc.purchaseUnmatchedTotal || 0) + '）'],
+                ['应期回访（累计）', companionLabel(data.companion)],
                 ['今日 AI 调用', (today.calls || 0) + ' 次'],
                 ['今日 token（入 / 出）', fmtTokens(today.tokensIn) + ' / ' + fmtTokens(today.tokensOut)],
                 ['今日成本估算', '¥' + (today.costCny || 0).toFixed(2)],
@@ -260,7 +272,8 @@
                         { type: 'bar', label: '成本（¥）', data: series.map((s) => s.cost_cny || 0), backgroundColor: 'rgba(196,30,58,.35)', yAxisID: 'cost' },
                         { type: 'line', label: 'AI 调用', data: series.map((s) => s.ai_calls || 0), borderColor: '#d4af37', tension: .3, yAxisID: 'count' },
                         { type: 'line', label: '新注册', data: series.map((s) => s.signup || 0), borderColor: '#00a86b', tension: .3, yAxisID: 'count' },
-                        { type: 'line', label: '兑换', data: series.map((s) => s.redeem || 0), borderColor: '#8e44ad', borderDash: [6, 4], tension: .3, yAxisID: 'count' }
+                        { type: 'line', label: '兑换', data: series.map((s) => s.redeem || 0), borderColor: '#8e44ad', borderDash: [6, 4], tension: .3, yAxisID: 'count' },
+                        { type: 'line', label: '深度解读', data: series.map((s) => s.deep_reading || 0), borderColor: '#c41e3a', borderDash: [2, 3], tension: .3, yAxisID: 'count' }
                     ]
                 },
                 options: {

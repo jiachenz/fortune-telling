@@ -74,6 +74,10 @@
                         <li><span class="step-num">2</span><span class="step-label" data-step-throw-label>掷六次铜钱</span></li>
                         <li><span class="step-num">3</span><span class="step-label">对照卦象读解读</span></li>
                     </ol>
+                    <nav class="step-links">
+                        <a href="guide.html">怎么解卦</a>
+                        <a href="gua.html">六十四卦</a>
+                    </nav>
                 </div>
 
                 <article id="daily-tip-card" class="daily-tip-card">
@@ -244,6 +248,15 @@
                     <div class="hexagram-board" id="hexagram-board"></div>
                     <p class="board-legend" id="board-legend">本卦看处境 · 动爻看转折 · 变卦看趋向</p>
 
+                    <div class="najia-chart" id="najia-chart" hidden></div>
+
+                    <div class="term-pop" id="term-pop" hidden></div>
+
+                    <details class="classic-card" id="classic-card" hidden>
+                        <summary>本卦原文</summary>
+                        <div class="classic-body" id="classic-body"></div>
+                    </details>
+
                     <div class="interpretation-section">
                         <div class="user-question-display">
                             <span class="label">所问之事：</span>
@@ -393,7 +406,7 @@
 
                 <div id="account-login-view">
                     <h3>登录 / 注册</h3>
-                    <p class="modal-hint">用邮箱验证码登录，无需密码。登录后 AI 解卦次数更多，起过的卦自动存进卦历，换设备也能看。</p>
+                    <p class="modal-hint">用邮箱验证码登录，无需密码。登录后 AI 解卦次数更多，起过的卦自动存进卦历，换设备也能看。新注册即送 1 次深度解读。</p>
                     <p class="account-referral-hint" id="account-referral-hint" hidden>好友邀请你：注册后双方各得 3 天会员</p>
                     <div class="input-group">
                         <label for="account-email">邮箱</label>
@@ -473,7 +486,10 @@
     <script src="js/analytics.js"></script>
     <script src="js/sound.js"></script>
     <script src="js/ganzhi.js"></script>
+    <script src="js/najia.js"></script>
     <script src="js/prompt.js"></script>
+    <script src="js/zhouyi.js"></script>
+    <script src="js/glossary.js"></script>
     <script src="js/coin.js"></script>
     <script src="js/api.js"></script>
     <script src="js/renderer.js"></script>

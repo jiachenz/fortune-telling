@@ -5,7 +5,8 @@
   "main": "index.html",
   "scripts": {
     "dev": "netlify dev",
-    "start": "node server/index.js"
+    "start": "node server/index.js",
+    "test": "node --test tests/*.test.js"
   },
   "keywords": ["周易", "六爻", "占卜", "算命"],
   "author": "",

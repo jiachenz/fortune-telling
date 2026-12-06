@@ -16,7 +16,7 @@ const crypto = require('crypto');
 const IP_FACTOR = 3;
 
 const TIERS = {
-    anon: { env: 'QUOTA', readings: 2, followups: 1 },
+    anon: { env: 'QUOTA', readings: 1, followups: 1 },
     user: { env: 'QUOTA_USER', readings: 3, followups: 3 },
     member: { env: 'QUOTA_MEMBER', readings: 20, followups: 10 }
 };
@@ -306,6 +306,7 @@ function blobsAnalyticsBump(getStore) {
 
 module.exports = {
     getLimits,
+    intFromEnv,
     shanghaiDate,
     cleanId,
     hashIp,

@@ -20,7 +20,7 @@ app.use(cors());
 app.use(express.json());
 
 // 静态文件服务 - 提供前端页面
-app.use(express.static(path.join(__dirname, '..')));
+app.use(express.static(path.join(__dirname, '..'), { extensions: ['html'] }));
 
 // ==========================================
 // 本地开发用：计数 / 埋点（线上由 Netlify Functions + Blobs 承担）
@@ -154,10 +154,12 @@ const {
 
 const quota = require('../netlify/lib/quota.js');
 const account = require('../netlify/lib/account.js');
-const { createMailer } = require('../netlify/lib/mailer.js');
+const { createMailer, createPlainMailer } = require('../netlify/lib/mailer.js');
+const companion = require('../netlify/lib/companion.js');
 const { callUpstream, safeRecordUsage, thinkingParams } = require('../netlify/lib/usage.js');
 const { safeRecordQuestion } = require('../netlify/lib/question-log.js');
 const { handlePrecheck } = require('../netlify/lib/precheck.js');
+const { resolveDeep } = require('../netlify/lib/deep.js');
 
 // 与 Blobs 适配器同形状的本地存储，section 对应 .local-data.json 里的一个对象
 function localStore(section) {
@@ -192,17 +194,25 @@ async function localAnalyticsAdd(entries) {
     writeLocalData(data);
 }
 
-// 通过则返回 { ident, verdict }（成功后用于记账）；超额时直接响应 429 并返回 null
+// 通过则返回 { ident, verdict, deep }（成功后用于记账）；超额或深度次数不足时直接响应并返回 null
 async function guardQuota(req, res) {
     const body = req.body || {};
     const user = await account.safeResolveQuotaUser(localAccountStores, req.headers.cookie);
+    const followUp = normalizeFollowUp(body.followUp);
+    const deep = await resolveDeep(body, localAccountStores, user, followUp, localAnalyticsAdd);
+    if (deep.error) {
+        res.status(deep.error.status).json(Object.assign({ success: false }, deep.error.body));
+        return null;
+    }
     const ident = quota.buildIdentity({
         deviceId: body.deviceId,
         ip: req.ip,
         castAt: body.hexagramData && body.hexagramData.castAt,
-        followUp: normalizeFollowUp(body.followUp),
+        followUp,
         user
     });
+    const memory = user && !followUp ? await account.companionMemory(localAccountStores, user.id) : { text: '', count: 0 };
+    if (deep.first) return { ident, verdict: null, deep, memory };
     const verdict = await quota.safeCheck(localQuotaStore, ident);
     if (!verdict.allowed) {
         await quota.safeRecordDenied(localQuotaStore, ident, verdict.kind, (keys) => localAnalyticsAdd(keys.map((k) => [k, 1])));
@@ -215,11 +225,12 @@ async function guardQuota(req, res) {
         });
         return null;
     }
-    return { ident, verdict };
+    return { ident, verdict, deep, memory };
 }
 
 function consumeQuota(guard) {
-    const { ident, verdict } = guard;
+    const { ident, verdict, deep } = guard;
+    if (deep.first) return deep.charge();
     return quota.safeConsume(localQuotaStore, ident, verdict, () => account.spendCredit(localAccountStores, ident.user.id));
 }
 
@@ -236,12 +247,27 @@ app.post('/api/account', async (req, res) => {
         secure: false
     }, localAccountStores, {
         sendMail: createMailer({ allowConsole: true }),
+        llm: companion.defaultLlm(15000),
+        recordUsage: (info) => safeRecordUsage(localAnalyticsAdd, info),
         quotaStore: localQuotaStore,
         bump: (names) => localAnalyticsAdd(names.flatMap((n) => [[`ev:${n}:total`, 1], [`ev:${n}:${day}`, 1]]))
     });
     if (result.cookie) res.set('Set-Cookie', result.cookie);
     res.set('Cache-Control', 'no-store');
     res.status(result.status).json(result.body);
+});
+
+// 应期提醒（本地版）：线上由定时任务每天跑一次，本地手动 POST 触发；body.now 可传时间戳模拟某天
+app.post('/api/companion-reminders', async (req, res) => {
+    if (!account.adminAuthorized(req.headers.authorization, true)) {
+        return res.status(401).json({ error: 'Unauthorized' });
+    }
+    const day = shanghaiDate();
+    const result = await account.runCompanionReminders(localAccountStores, {
+        sendMail: createPlainMailer({ allowConsole: true }),
+        bump: (names) => localAnalyticsAdd(names.flatMap((n) => [[`ev:${n}:total`, 1], [`ev:${n}:${day}`, 1]]))
+    }, Number(req.body && req.body.now) || undefined);
+    res.json(result);
 });
 
 // 管理接口（本地版）：未配置 ADMIN_TOKEN / STATS_TOKEN 时放行
@@ -288,16 +314,19 @@ app.post('/api/precheck', async (req, res) => {
     }
 });
 
-function interpretMessages(body) {
+function interpretMessages(body, guard) {
     const followUp = normalizeFollowUp(body && body.followUp);
     const history = normalizeHistory(body && body.history);
+    const deep = guard.deep.deep;
     return [
-        { role: 'system', content: buildSystemPrompt({ followUp }) },
+        { role: 'system', content: buildSystemPrompt({ followUp, deep }) },
         {
             role: 'user',
             content: buildUserPrompt(body.hexagramData, body.userQuestion, body.yaoResults, {
                 followUp,
-                history
+                history,
+                deep,
+                memory: guard.memory.text
             })
         }
     ];
@@ -357,7 +386,7 @@ app.post('/api/interpret', async (req, res) => {
     if (!guard) return;
 
     try {
-        const messages = interpretMessages(req.body);
+        const messages = interpretMessages(req.body, guard);
         const response = await callUpstream({
             apiBase: API_CONFIG.apiBase,
             apiKey: API_CONFIG.apiKey,
@@ -366,7 +395,7 @@ app.post('/api/interpret', async (req, res) => {
                 messages,
                 temperature: 0.7,
                 max_tokens: 16000,
-                ...thinkingParams(guard.ident.tier)
+                ...thinkingParams(guard.ident.tier, guard.deep.deep)
             }
         });
 
@@ -386,7 +415,8 @@ app.post('/api/interpret', async (req, res) => {
         res.json({
             success: true,
             content,
-            unclear
+            unclear,
+            memory: guard.memory.count
         });
 
     } catch (error) {
@@ -419,7 +449,7 @@ app.post('/api/interpret-stream', async (req, res) => {
     const guard = await guardQuota(req, res);
     if (!guard) return;
 
-    const messages = interpretMessages(req.body);
+    const messages = interpretMessages(req.body, guard);
     let output = '';
     let usage = null;
     try {
@@ -430,9 +460,9 @@ app.post('/api/interpret-stream', async (req, res) => {
                 model: API_CONFIG.model,
                 messages,
                 temperature: 0.7,
-                max_tokens: 16000,
+                max_tokens: guard.deep.deep ? 100000 : 16000,
                 stream: true,
-                ...thinkingParams(guard.ident.tier)
+                ...thinkingParams(guard.ident.tier, guard.deep.deep)
             }
         });
 
@@ -447,6 +477,7 @@ app.post('/api/interpret-stream', async (req, res) => {
         res.setHeader('Connection', 'keep-alive');
         res.setHeader('Access-Control-Allow-Origin', '*');
         res.flushHeaders();
+        if (guard.memory.count) res.write(`data: ${JSON.stringify({ memory: guard.memory.count })}\n\n`);
 
         let consuming = null;
         let unclearReading = false;
@@ -518,8 +549,16 @@ app.post('/api/interpret-stream', async (req, res) => {
 
         emit(gate.flush());
         res.write('data: [DONE]\n\n');
-        res.end();
         await consuming;
+        res.write(`data: ${JSON.stringify({ end: true })}\n\n`);
+        const userId = guard.ident.user && guard.ident.user.id;
+        if (userId && !normalizeFollowUp(req.body.followUp) && !unclearReading && output) {
+            await account.prepareMemo(localAccountStores, {
+                llm: companion.defaultLlm(20000),
+                recordUsage: (info) => safeRecordUsage(localAnalyticsAdd, info)
+            }, userId, { historyId: req.body.historyId, question: userQuestion, interpretation: output, deep: guard.deep.deep });
+        }
+        res.end();
         if (unclearReading) await logQuestion('reading_unclear');
         await safeRecordUsage(localAnalyticsAdd, { usage, messages, output });
     } catch (error) {

@@ -4,6 +4,9 @@
  * 权益与支付解耦：会员只是 user.memberUntil，次数码只是 user.credits，
  * 以后接任何收款方式，只需在到账回调里调用 grant。
  *
+ * 深度解读：user.deepCredits 为余额（注册赠送 / 兑换码 / 单买）；付费会员期内（planUntil）
+ * 每月另有附送次数，年卡（单次开通 ≥ 360 天）多于月卡，先用附送再扣余额。邀请得来的会员天数不附送。
+ *
  * stores：{ accounts, history }，每个都是
  *   { get(key), set(key, value), del(key), create(key, value) => boolean, list(prefix) => string[] }
  *
@@ -16,14 +19,19 @@
  *   o:<emailHash>       验证码
  *   c:<codeHash>        兑换码
  *   cl:<codeHash>       单次兑换码的占用标记
+ *   ao:<outTradeNo>     爱发电订单处理记录（幂等）
+ *   dc:<userId>:<cast>  已用深度解读的卦（同卦追问沿用纳甲盘）
+ *   dg:<deviceHash>     已领过注册赠送深度解读的设备
  *   rl:<...>            频率限制计数
  * history 内的 key：
  *   hi:<userId>         卦历索引
  *   h:<userId>:<id>     单条卦历
+ *   fu: / fq:           长期陪伴的回访列表与提醒队列，见 companion.js
  */
 
 const crypto = require('crypto');
 const quota = require('./quota.js');
+const companion = require('./companion.js');
 
 const DAY_MS = 86400000;
 const SESSION_COOKIE = 'ft_sess';
@@ -38,6 +46,7 @@ const REFERRAL_DAYS = 3;
 const REFERRAL_CAP_DAYS = 30;
 const HISTORY_LIMIT = 200;
 const HISTORY_MAX_BYTES = 200 * 1024;
+const MEMO_PER_DAY = 40;
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 function sha(text) {
@@ -185,6 +194,91 @@ function addMemberDays(user, days, now) {
     user.memberUntil = base + days * DAY_MS;
 }
 
+// 一次开通满这么多天才算月卡 / 年卡，享每月深度解读附送；更短的体验码只给会员的解卦与追问次数
+const PLAN_MIN_DAYS = 30;
+
+// 付费开通（兑换码 / 购买 / 后台）
+function grantMembership(user, days, now) {
+    const t = now || Date.now();
+    const planActive = user.planUntil > t && isMember(user, t);
+    addMemberDays(user, days, t);
+    if (days < PLAN_MIN_DAYS) return;
+    user.planUntil = user.memberUntil;
+    if (days >= 360) user.memberPlan = 'year';
+    else if (!planActive || !user.memberPlan) user.memberPlan = 'month';
+}
+
+// ------------------------------------------
+// 深度解读次数
+// ------------------------------------------
+
+function deepConfig() {
+    return {
+        signupGift: quota.intFromEnv('DEEP_SIGNUP_GIFT', 1),
+        monthly: quota.intFromEnv('DEEP_PER_MONTH_MEMBER', 4),
+        yearly: quota.intFromEnv('DEEP_PER_MONTH_YEARLY', 8)
+    };
+}
+
+function shanghaiMonth() {
+    return quota.shanghaiDate().slice(0, 7);
+}
+
+function deepState(user, now) {
+    const t = now || Date.now();
+    const cfg = deepConfig();
+    const paid = user.planUntil > t && isMember(user, t);
+    const allowance = paid ? (user.memberPlan === 'year' ? cfg.yearly : cfg.monthly) : 0;
+    const used = user.deepMonth === shanghaiMonth() ? (user.deepMonthUsed || 0) : 0;
+    const monthlyLeft = Math.max(0, allowance - used);
+    const credits = user.deepCredits || 0;
+    const free = Math.min(user.deepGiftLeft || 0, credits);
+    return { monthlyAllowance: allowance, monthlyLeft, credits, free, total: monthlyLeft + credits };
+}
+
+// 每个账号、每台设备各只送一次（防换邮箱刷）；老账号在下次登录或打开「我的」时补发。调用方负责保存 user
+async function applyDeepGift(stores, user, deviceId) {
+    const gift = deepConfig().signupGift;
+    if (user.deepGift || !(gift > 0) || !deviceId) return false;
+    user.deepGift = true;
+    if (!(await stores.accounts.create(`dg:${sha(deviceId).slice(0, 32)}`, { u: user.id, at: Date.now() }))) return false;
+    user.deepCredits = (user.deepCredits || 0) + gift;
+    user.deepGiftLeft = gift;
+    return true;
+}
+
+function deepCastKey(userId, castKey) {
+    return `dc:${userId}:${sha(castKey).slice(0, 16)}`;
+}
+
+async function deepStatus(stores, userId) {
+    const user = await loadUser(stores, userId);
+    return user ? deepState(user) : { monthlyAllowance: 0, monthlyLeft: 0, credits: 0, total: 0 };
+}
+
+async function spendDeep(stores, userId, castKey) {
+    const user = await loadUser(stores, userId);
+    if (!user) return;
+    const s = deepState(user);
+    if (s.monthlyLeft > 0) {
+        const month = shanghaiMonth();
+        if (user.deepMonth !== month) {
+            user.deepMonth = month;
+            user.deepMonthUsed = 0;
+        }
+        user.deepMonthUsed += 1;
+    } else if (s.credits > 0) {
+        user.deepCredits -= 1;
+        if (user.deepGiftLeft > 0) user.deepGiftLeft -= 1;
+    }
+    await saveUser(stores, user);
+    if (castKey) await stores.accounts.set(deepCastKey(userId, castKey), { at: Date.now() });
+}
+
+async function isDeepCast(stores, userId, castKey) {
+    return !!(castKey && await stores.accounts.get(deepCastKey(userId, castKey)));
+}
+
 function publicProfile(user, limits, usage) {
     return {
         loggedIn: true,
@@ -192,6 +286,8 @@ function publicProfile(user, limits, usage) {
         tier: tierOf(user),
         memberUntil: isMember(user) ? user.memberUntil : null,
         credits: user.credits || 0,
+        memberPlan: isMember(user) && user.planUntil > Date.now() ? user.memberPlan || 'month' : null,
+        deep: deepState(user),
         referralCode: user.referralCode,
         referralCount: user.referralCount || 0,
         referralDays: user.referralDays || 0,
@@ -335,12 +431,13 @@ async function verifyCode(req, stores, deps) {
         if (req.deviceId) await stores.accounts.create(`dv:${sha(req.deviceId).slice(0, 32)}`, { id: user.id });
         if (deps.bump) await deps.bump(['signup', referred ? 'referral_signup' : null].filter(Boolean));
     }
+    const deepGift = await applyDeepGift(stores, user, req.deviceId);
     user.lastLoginAt = now;
     await saveUser(stores, user);
 
     const token = crypto.randomBytes(32).toString('base64url');
     await stores.accounts.set(`s:${sha(token)}`, { u: user.id, exp: now + SESSION_MS });
-    return Object.assign(ok({ isNew, referred }), { cookie: sessionCookie(token, req.secure) });
+    return Object.assign(ok({ isNew, referred, deepGift }), { cookie: sessionCookie(token, req.secure) });
 }
 
 async function logout(req, stores) {
@@ -364,8 +461,11 @@ async function me(req, stores, deps, user) {
             usage = null;
         }
     }
-    if (!user) return ok({ loggedIn: false, tier, limits, usage });
-    return ok(publicProfile(user, limits, usage));
+    if (!user) return ok({ loggedIn: false, tier, limits, usage, deepSignupGift: deepConfig().signupGift });
+    if (await applyDeepGift(stores, user, req.deviceId)) await saveUser(stores, user);
+    return ok(Object.assign(publicProfile(user, limits, usage), {
+        companion: { level: companionLevel(user), settings: companionSettings(user) }
+    }));
 }
 
 async function redeem(req, stores, deps, user) {
@@ -401,8 +501,11 @@ async function redeem(req, stores, deps, user) {
 
     let message;
     if (code.type === 'days') {
-        addMemberDays(user, code.amount, now);
+        grantMembership(user, code.amount, now);
         message = `已开通 ${code.amount} 天会员`;
+    } else if (code.type === 'deep') {
+        user.deepCredits = (user.deepCredits || 0) + code.amount;
+        message = `已到账 ${code.amount} 次深度解读`;
     } else {
         user.credits = (user.credits || 0) + code.amount;
         message = `已到账 ${code.amount} 次 AI 解卦`;
@@ -411,7 +514,7 @@ async function redeem(req, stores, deps, user) {
     if (user.redeemed.length > 200) user.redeemed = user.redeemed.slice(-200);
     await saveUser(stores, user);
     if (deps.bump) await deps.bump(['redeem']);
-    return ok({ message, memberUntil: isMember(user) ? user.memberUntil : null, credits: user.credits || 0 });
+    return ok({ message, memberUntil: isMember(user) ? user.memberUntil : null, credits: user.credits || 0, deep: deepState(user) });
 }
 
 // ------------------------------------------
@@ -420,13 +523,15 @@ async function redeem(req, stores, deps, user) {
 
 function historySummary(item) {
     const hex = item.hexagramData || {};
+    const m = item.memo;
     return {
         id: item.id,
         ts: item.ts,
         question: String(item.question || '').slice(0, 80),
         main: (hex.main && hex.main.name) || '',
         changed: (hex.changed && hex.changed.name) || '',
-        followups: (item.followups || []).length
+        followups: (item.followups || []).length,
+        memo: m ? { topic: m.topic, matter: m.matter, verdict: m.verdict, label: m.label, outcome: m.outcome, note: m.note } : undefined
     };
 }
 
@@ -448,15 +553,21 @@ async function historySave(req, stores, deps, user) {
     };
     if (Buffer.byteLength(JSON.stringify(item)) > HISTORY_MAX_BYTES) return fail(413, '内容过长，未能保存');
 
-    await stores.history.set(`h:${user.id}:${id}`, item);
-    const indexKey = `hi:${user.id}`;
-    const index = ((await stores.history.get(indexKey)) || []).filter((s) => s.id !== id);
+    const prev = await stores.history.get(`h:${user.id}:${id}`);
+    if (prev && prev.memo) item.memo = prev.memo;
+    await writeHistoryItem(stores, user.id, item);
+    return ok({ id });
+}
+
+async function writeHistoryItem(stores, userId, item) {
+    await stores.history.set(`h:${userId}:${item.id}`, item);
+    const indexKey = `hi:${userId}`;
+    const index = ((await stores.history.get(indexKey)) || []).filter((s) => s.id !== item.id);
     index.unshift(historySummary(item));
     index.sort((a, b) => b.ts - a.ts);
     const dropped = index.splice(HISTORY_LIMIT);
     await stores.history.set(indexKey, index);
-    await Promise.all(dropped.map((s) => stores.history.del(`h:${user.id}:${s.id}`)));
-    return ok({ id });
+    await Promise.all(dropped.map((s) => stores.history.del(`h:${userId}:${s.id}`)));
 }
 
 async function historyList(req, stores, deps, user) {
@@ -477,11 +588,208 @@ async function historyDelete(req, stores, deps, user) {
     const index = ((await stores.history.get(indexKey)) || []).filter((s) => s.id !== id);
     await stores.history.set(indexKey, index);
     await stores.history.del(`h:${user.id}:${id}`);
+    await stores.history.del(pendingMemoKey(user.id, id));
+    await companion.removeFollowup(stores.history, user.id, id);
     return ok();
 }
 
+// ------------------------------------------
+// 长期陪伴：会员有卦缘摘要与站内回访；年卡另有过往卦缘记忆与应期邮件提醒
+// ------------------------------------------
+
+function companionLevel(user, now) {
+    const t = now || Date.now();
+    if (!isMember(user, t)) return null;
+    return user.planUntil > t && user.memberPlan === 'year' ? 'year' : 'member';
+}
+
+function companionSettings(user) {
+    const c = (user && user.companion) || {};
+    return { memory: c.memory !== false, mail: c.mail !== false };
+}
+
+async function extractMemoLimited(stores, deps, userId, item) {
+    const limitKey = `rl:memo:${userId}:${quota.shanghaiDate()}`;
+    if (!deps.llm || !item.interpretation || await hitLimit(stores, limitKey, MEMO_PER_DAY)) return null;
+    await bumpLimit(stores, limitKey);
+    let result;
+    try {
+        result = await companion.extractMemo(item, deps.llm);
+    } catch (e) {
+        console.error('卦缘摘要失败:', e.message);
+        return null;
+    }
+    if (deps.recordUsage) await deps.recordUsage({ usage: result.usage, messages: result.messages, output: result.text });
+    return result.memo;
+}
+
+const pendingMemoKey = (userId, id) => `pm:${userId}:${id}`;
+
+/**
+ * 解卦流写完正文后顺带提炼卦缘，暂存到 pm: 等 historyMemo 取用，避开账号函数的同步超时；失败静默
+ * @param {{ historyId: string, question: string, interpretation: string, deep: boolean }} input
+ */
+async function prepareMemo(stores, deps, userId, input) {
+    try {
+        const id = quota.cleanId(input.historyId, 40);
+        if (!id || !companionLevel(await loadUser(stores, userId))) return false;
+        const memo = await extractMemoLimited(stores, deps, userId, {
+            question: String(input.question || '').slice(0, 500),
+            interpretation: input.interpretation
+        });
+        if (!memo) return false;
+        await stores.history.set(pendingMemoKey(userId, id), { memo, mode: input.deep ? 'deep' : 'basic', at: Date.now() });
+        return true;
+    } catch (e) {
+        console.error('预提炼卦缘失败:', e.message);
+        return false;
+    }
+}
+
+// 前端保存卦历后调用：优先取解卦流暂存的卦缘，没有再现场提炼；同一卦改用深度解读后会重新提炼
+async function historyMemo(req, stores, deps, user) {
+    const level = companionLevel(user);
+    if (!level) return ok({ level: null });
+    const id = quota.cleanId(req.body.id, 40);
+    const item = id && await stores.history.get(`h:${user.id}:${id}`);
+    if (!item) return fail(404, '这条卦历不存在');
+
+    const deep = !!(item.hexagramData && item.hexagramData.readingMode === 'deep');
+    if (!item.memo || (deep && item.memo.mode !== 'deep')) {
+        const mode = deep ? 'deep' : 'basic';
+        const pending = await stores.history.get(pendingMemoKey(user.id, id));
+        if (pending) await stores.history.del(pendingMemoKey(user.id, id));
+        const memo = pending && pending.mode === mode
+            ? pending.memo
+            : await extractMemoLimited(stores, deps, user.id, item);
+        if (!memo) return ok({ level, memo: null });
+
+        const plan = companion.planFollowup(memo, item.ts);
+        item.memo = Object.assign(memo, { label: plan.label, mode });
+        await writeHistoryItem(stores, user.id, item);
+        await companion.upsertFollowup(stores.history, user.id, {
+            id: item.id,
+            ts: item.ts,
+            matter: item.memo.matter,
+            label: plan.label,
+            from: plan.from,
+            to: plan.to,
+            remindAt: plan.remindAt,
+            due: plan.due,
+            status: 'pending'
+        }, level === 'year');
+        if (deps.bump) await deps.bump(['companion_memo']);
+    }
+
+    const f = (await companion.loadFollowups(stores.history, user.id)).find((x) => x.id === item.id);
+    const settings = companionSettings(user);
+    return ok({
+        level,
+        memo: item.memo,
+        followup: f && f.status === 'pending' ? { label: f.label, due: f.due, mail: level === 'year' && settings.mail && !!f.remindAt } : null
+    });
+}
+
+// 到期的回访卡：会员过期后仍可回答之前留下的回访
+async function companionState(req, stores, deps, user) {
+    const now = Date.now();
+    const list = await companion.loadFollowups(stores.history, user.id);
+    const due = list.filter((f) => f.status === 'pending' && f.due <= now)
+        .sort((a, b) => a.due - b.due)
+        .slice(0, 3)
+        .map(companion.publicFollowup);
+    const tally = { hit: 0, partial: 0, miss: 0 };
+    list.forEach((f) => { if (f.status === 'done' && tally[f.outcome] != null) tally[f.outcome] += 1; });
+    return ok({
+        level: companionLevel(user),
+        settings: companionSettings(user),
+        due,
+        pending: list.filter((f) => f.status === 'pending').length,
+        tally
+    });
+}
+
+async function companionAnswer(req, stores, deps, user) {
+    const id = quota.cleanId(req.body.id, 40);
+    const outcome = req.body.outcome;
+    if (!id || !['hit', 'partial', 'miss', 'later'].includes(outcome)) return fail(400, '缺少必要参数');
+    const f = await companion.answerFollowup(stores.history, user.id, id, outcome, req.body.note);
+    if (!f) return fail(404, '这条回访已经处理过了');
+    if (f.status === 'done') {
+        const item = await stores.history.get(`h:${user.id}:${id}`);
+        if (item && item.memo) {
+            item.memo.outcome = f.outcome;
+            item.memo.note = f.note;
+            await writeHistoryItem(stores, user.id, item);
+        }
+    }
+    if (deps.bump) await deps.bump([`followup_${outcome}`]);
+    return ok({ status: f.status });
+}
+
+async function companionSave(req, stores, deps, user) {
+    const cur = companionSettings(user);
+    const b = req.body;
+    user.companion = {
+        memory: typeof b.memory === 'boolean' ? b.memory : cur.memory,
+        mail: typeof b.mail === 'boolean' ? b.mail : cur.mail
+    };
+    await saveUser(stores, user);
+    return ok({ settings: companionSettings(user) });
+}
+
+/**
+ * 首解时写进提示词的过往卦缘；仅年卡且未关闭记忆，返回 { text, count }
+ */
+async function companionMemory(stores, userId) {
+    try {
+        const user = await loadUser(stores, userId);
+        if (companionLevel(user) !== 'year' || !companionSettings(user).memory) return { text: '', count: 0 };
+        const lines = companion.memoryLines((await stores.history.get(`hi:${userId}`)) || []);
+        return { text: companion.memoryBlock(lines), count: lines.length };
+    } catch (e) {
+        console.error('读取过往卦缘失败:', e.message);
+        return { text: '', count: 0 };
+    }
+}
+
+/**
+ * 每天定时发应期提醒邮件：处理发送日不晚于今天的 fq: 记录，发完即删
+ * @param {{ sendMail: (msg: { to, subject, text, html }) => Promise<void>, bump?: Function }} deps
+ */
+async function runCompanionReminders(stores, deps, now) {
+    const t = now || Date.now();
+    const today = quota.shanghaiDate(new Date(t));
+    const keys = (await stores.history.list('fq:')).filter((k) => k.slice(3, 13) <= today);
+    let sent = 0;
+    for (const key of keys) {
+        try {
+            const rec = await stores.history.get(key);
+            const user = rec && await loadUser(stores, rec.u);
+            const list = user ? await companion.loadFollowups(stores.history, user.id) : [];
+            const f = list.find((x) => x.id === rec.id);
+            const current = f && f.remindAt && quota.shanghaiDate(new Date(f.remindAt)) === key.slice(3, 13);
+            if (user && current && f.status === 'pending' && !f.mailedAt &&
+                companionLevel(user, t) === 'year' && companionSettings(user).mail) {
+                await deps.sendMail(Object.assign({ to: user.email }, companion.reminderEmail(f)));
+                f.mailedAt = t;
+                await companion.upsertFollowup(stores.history, user.id, f, false);
+                sent += 1;
+            }
+            await stores.history.del(key);
+        } catch (e) {
+            console.error('应期提醒发送失败:', key, e.message);
+        }
+    }
+    if (sent && deps.bump) await deps.bump(Array(sent).fill('reminder_mail'));
+    return { processed: keys.length, sent };
+}
+
 const PUBLIC_ACTIONS = { requestCode, verifyCode, logout };
-const USER_ACTIONS = { redeem, historySave, historyList, historyGet, historyDelete };
+const USER_ACTIONS = {
+    redeem, historySave, historyList, historyGet, historyDelete,
+    historyMemo, companionState, companionAnswer, companionSave
+};
 
 /**
  * @param {{ action: string, body: object, cookie: string, ip: string, deviceId: string, secure: boolean }} req
@@ -521,7 +829,7 @@ function parseDeadline(value) {
 
 async function adminGenerate(req, stores) {
     const b = req.body;
-    const type = b.type === 'credits' ? 'credits' : 'days';
+    const type = ['credits', 'deep'].includes(b.type) ? b.type : 'days';
     const amount = parseInt(b.amount, 10);
     if (!(amount > 0 && amount <= 3650)) return fail(400, '数量需在 1～3650 之间');
     const batch = String(b.batch || '').trim().slice(0, 40) || '未命名批次';
@@ -622,7 +930,9 @@ function adminUserView(user) {
         lastLoginAt: user.lastLoginAt || null,
         tier: tierOf(user),
         memberUntil: user.memberUntil || null,
+        memberPlan: user.memberPlan || null,
         credits: user.credits || 0,
+        deep: deepState(user),
         referralCount: user.referralCount || 0,
         referralDays: user.referralDays || 0
     };
@@ -633,9 +943,11 @@ async function adminGrant(req, stores) {
     if (!user) return fail(404, '该邮箱尚未注册');
     const days = parseInt(req.body.days, 10) || 0;
     const credits = parseInt(req.body.credits, 10) || 0;
-    if (days < 0 || credits < 0 || (!days && !credits)) return fail(400, '请填写要开通的天数或次数');
-    if (days) addMemberDays(user, days);
+    const deep = parseInt(req.body.deep, 10) || 0;
+    if (days < 0 || credits < 0 || deep < 0 || (!days && !credits && !deep)) return fail(400, '请填写要开通的天数或次数');
+    if (days) grantMembership(user, days);
     if (credits) user.credits = (user.credits || 0) + credits;
+    if (deep) user.deepCredits = (user.deepCredits || 0) + deep;
     await saveUser(stores, user);
     return ok({ user: adminUserView(user) });
 }
@@ -646,12 +958,36 @@ async function adminUser(req, stores) {
     return ok({ user: adminUserView(user) });
 }
 
+// 爱发电到账回调 handlePaymentWebhook 与购买模块一起，在购买功能上线时再接入
+
+// 注册用户一览：只含邮箱、注册时间与深度解读用量，不含任何所问内容
+async function adminUsers(req, stores) {
+    const keys = await stores.accounts.list('u:');
+    const users = [];
+    for (const key of keys) {
+        const u = await stores.accounts.get(key);
+        if (!u || !u.email) continue;
+        const gifted = u.deepGift ? (deepConfig().signupGift || 0) : 0;
+        const giftLeft = u.deepGiftLeft || 0;
+        users.push({
+            email: u.email,
+            createdAt: u.createdAt || null,
+            lastLoginAt: u.lastLoginAt || null,
+            deepUsed: Math.max(0, gifted - giftLeft),
+            deepLeft: u.deepCredits || 0
+        });
+    }
+    users.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    return ok({ users });
+}
+
 const ADMIN_ACTIONS = {
     generate: adminGenerate,
     list: adminList,
     disable: adminDisable,
     grant: adminGrant,
-    user: adminUser
+    user: adminUser,
+    users: adminUsers
 };
 
 /**
@@ -711,6 +1047,12 @@ module.exports = {
     resolveUser,
     safeResolveQuotaUser,
     spendCredit,
+    deepStatus,
+    spendDeep,
+    isDeepCast,
+    companionMemory,
+    prepareMemo,
+    runCompanionReminders,
     normalizeEmail,
     normalizeCode,
     blobsStores

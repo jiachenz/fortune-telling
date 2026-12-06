@@ -35,11 +35,12 @@ async function callUpstream({ apiBase, apiKey, payload, signal }) {
  * THINKING_TIERS（如 "user,member"）只在服务商支持 DeepSeek 式 thinking 参数时配置；未配置时不带该参数
  * tier 传 null 表示一律关闭（如起卦前预检）
  */
-function thinkingParams(tier) {
+// force：深度解读不论身份都开启思考（同样只在配置了 THINKING_TIERS 时下发参数）
+function thinkingParams(tier, force) {
     const raw = process.env.THINKING_TIERS;
     if (raw == null || !raw.trim()) return {};
     const tiers = raw.split(',').map((s) => s.trim()).filter(Boolean);
-    return { thinking: { type: tier && tiers.includes(tier) ? 'enabled' : 'disabled' } };
+    return { thinking: { type: force || (tier && tiers.includes(tier)) ? 'enabled' : 'disabled' } };
 }
 
 async function recordUsage(add, { usage, messages, output }) {
