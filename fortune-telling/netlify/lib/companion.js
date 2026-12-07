@@ -14,6 +14,8 @@ const quota = require('./quota.js');
 
 const DAY_MS = 86400000;
 const BRANCHES = ['子', '丑', '寅', '卯', '辰', '巳', '午', '未', '申', '酉', '戌', '亥'];
+// 地支月对应的农历月：子月为十一月，寅月为正月
+const LUNAR_MONTHS = ['十一月', '十二月', '正月', '二月', '三月', '四月', '五月', '六月', '七月', '八月', '九月', '十月'];
 const TOPICS = ['事业', '感情', '财运', '健康', '学业', '出行', '人际', '家宅', '其他'];
 const OUTCOMES = { hit: '应验', partial: '部分应验', miss: '没应验' };
 const FOLLOWUP_LIMIT = 60;
@@ -77,7 +79,11 @@ function planFollowup(memo, castTs) {
     const from = windows[0].start;
     let to = windows[windows.length - 1].end;
     if (to - from > 200 * DAY_MS) to = windows[0].end;
-    const label = `${months.slice(0, windows.length).map((b) => `${b}月`).join('、')}（约 ${shortDate(Math.max(from, castTs))}–${shortDate(to - DAY_MS)}）`;
+    const shown = to === windows[0].end ? windows.slice(0, 1) : windows;
+    const label = months.slice(0, shown.length).map((b, i) => {
+        const w = shown[i];
+        return `${b}月（农历${LUNAR_MONTHS[BRANCHES.indexOf(b)]}，公历约 ${shortDate(w.start)}–${shortDate(w.end - DAY_MS)}）`;
+    }).join('、');
     const remindAt = Math.max(from, castTs + 3 * DAY_MS);
     const due = Math.min(Math.max(from + 10 * DAY_MS, castTs + 7 * DAY_MS), Math.max(to, castTs + DAY_MS));
     return { label, from, to, remindAt: remindAt < to ? remindAt : null, due };
@@ -130,6 +136,13 @@ function parseMemo(text, question) {
         verdict: clean(data.verdict, 40),
         months
     };
+}
+
+// 模型没给出摘要时，仍按所问之事记一笔，避免会员解完卦却什么都看不到
+function fallbackMemo(question) {
+    const matter = String(question || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 20);
+    if (!matter) return null;
+    return { topic: '其他', matter, verdict: '', months: [] };
 }
 
 async function extractMemo(item, llm) {
@@ -285,6 +298,7 @@ module.exports = {
     memoMessages,
     parseMemo,
     extractMemo,
+    fallbackMemo,
     defaultLlm,
     loadFollowups,
     upsertFollowup,

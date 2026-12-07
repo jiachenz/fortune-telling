@@ -162,6 +162,7 @@
                     <button id="disable-code-btn" type="button" class="ghost">作废</button>
                 </div>
                 <p id="list-msg" class="msg"></p>
+                <div id="redeemer-box" hidden style="margin-top:12px;"></div>
             </div>
 
             <div class="card">
@@ -174,6 +175,7 @@
                     <div>
                         <label for="u-days">增加会员天数</label>
                         <input id="u-days" type="number" min="0" value="0">
+                        <p class="sub">开通月卡、年卡时，天数填 0 只改卡种，不追加天数。留空天数则会按月卡 30 天、年卡 365 天开通。</p>
                     </div>
                     <div>
                         <label for="u-credits">增加解卦次数</label>
@@ -185,10 +187,13 @@
                     </div>
                 </div>
                 <div class="row">
-                    <button id="u-grant" type="button">开通</button>
+                    <button id="u-grant" type="button">按天数开通</button>
+                    <button id="u-grant-month" type="button">开通月卡</button>
+                    <button id="u-grant-year" type="button">开通年卡</button>
                     <button id="u-lookup" type="button" class="ghost">只查询</button>
                 </div>
                 <p id="u-msg" class="msg"></p>
+                <div id="u-casts" hidden style="margin-top:12px;"></div>
             </div>
 
             <div class="card">
@@ -196,11 +201,11 @@
                     <h3 style="margin:0;">注册用户</h3>
                     <button id="users-btn" type="button" class="ghost">刷新</button>
                 </div>
-                <p class="sub">只显示邮箱与深度解读用量，不含所问内容。</p>
+                <p class="sub">卦数和活跃度来自卦历，不含所问内容。近 7 天有卦为活跃，近 30 天有卦为近期，更早为沉寂。卦历最多保留 200 条。</p>
                 <div style="overflow-x:auto;">
                     <table>
                         <thead>
-                            <tr><th>邮箱</th><th>注册时间</th><th>最近登录</th><th>深度解读已用</th><th>剩余</th></tr>
+                            <tr><th>邮箱</th><th>会员</th><th>有效期至</th><th>卦数</th><th>近7天</th><th>近30天</th><th>最近一卦</th><th>活跃</th><th>卦缘</th><th>注册时间</th><th>最近登录</th><th>深度已用</th><th>剩余</th></tr>
                         </thead>
                         <tbody id="users-body"></tbody>
                     </table>
@@ -245,6 +250,35 @@
             return ts ? new Date(ts).toLocaleDateString('zh-CN', { timeZone: 'Asia/Shanghai' }) : '—';
         }
 
+        function fmtDateTime(ts) {
+            return ts ? new Date(ts).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false }) : '—';
+        }
+
+        function renderCasts(casts) {
+            const box = $('u-casts');
+            box.hidden = false;
+            box.innerHTML = '';
+            const note = document.createElement('p');
+            note.className = 'sub';
+            note.textContent = casts.length ? `共 ${casts.length} 卦，只显示起卦时间。` : '还没有保存过卦。';
+            box.appendChild(note);
+            if (!casts.length) return;
+            const table = document.createElement('table');
+            table.innerHTML = '<thead><tr><th>起卦时间</th><th>追问</th></tr></thead>';
+            const body = document.createElement('tbody');
+            casts.forEach((c) => {
+                const tr = document.createElement('tr');
+                [fmtDateTime(c.ts), String(c.followups || 0)].forEach((text) => {
+                    const td = document.createElement('td');
+                    td.textContent = text;
+                    tr.appendChild(td);
+                });
+                body.appendChild(tr);
+            });
+            table.appendChild(body);
+            box.appendChild(table);
+        }
+
         function typeLabel(b) {
             if (b.type === 'days') return `会员 ${b.amount} 天`;
             if (b.type === 'deep') return `深度解读 ${b.amount} 次`;
@@ -276,6 +310,11 @@
                         tr.appendChild(td);
                     });
                     const td = document.createElement('td');
+                    const who = document.createElement('button');
+                    who.className = 'ghost';
+                    who.textContent = '谁用了';
+                    who.addEventListener('click', () => loadRedeemers(b.batchId, b.batch));
+                    td.appendChild(who);
                     if (b.disabled < b.codes) {
                         const btn = document.createElement('button');
                         btn.className = 'ghost';
@@ -298,6 +337,37 @@
             }
         }
 
+        async function loadRedeemers(batchId, name) {
+            const box = $('redeemer-box');
+            box.hidden = false;
+            box.textContent = '读取中…';
+            try {
+                const { rows } = await api('batchRedeemers', { batchId });
+                box.innerHTML = '';
+                const title = document.createElement('p');
+                title.className = 'sub';
+                title.textContent = `「${name}」的使用者`;
+                box.appendChild(title);
+                const used = rows.filter((r) => r.people.length);
+                if (!used.length) {
+                    const empty = document.createElement('p');
+                    empty.className = 'sub';
+                    empty.textContent = '这批码还没有人用过。';
+                    box.appendChild(empty);
+                    return;
+                }
+                used.forEach((r) => {
+                    const line = document.createElement('p');
+                    line.style.margin = '4px 0';
+                    const who = r.people.map((p) => `${p.email}${p.at ? '（' + fmtDate(p.at) + '）' : ''}`).join('、');
+                    line.textContent = `${r.code}：${who}`;
+                    box.appendChild(line);
+                });
+            } catch (e) {
+                box.textContent = e.message;
+            }
+        }
+
         let usersPage = 1;
 
         async function loadUsers(page) {
@@ -307,7 +377,7 @@
                 usersPage = data.page;
                 body.innerHTML = '';
                 if (!data.total) {
-                    body.innerHTML = '<tr><td colspan="5" style="color:#777;">还没有注册用户</td></tr>';
+                    body.innerHTML = '<tr><td colspan="13" style="color:#777;">还没有注册用户</td></tr>';
                     $('users-pager').hidden = true;
                     return;
                 }
@@ -319,7 +389,7 @@
                 $('users-next').disabled = data.page >= data.pages;
                 data.users.forEach((u) => {
                     const tr = document.createElement('tr');
-                    [u.email, fmtDate(u.createdAt), fmtDate(u.lastLoginAt), String(u.deepUsed), String(u.deepLeft)]
+                    [u.email, u.membership || '免费', fmtDate(u.memberUntil), String(u.casts || 0), String(u.casts7 || 0), String(u.casts30 || 0), fmtDate(u.lastCastAt), u.activity || '未起卦', String(u.memos || 0), fmtDate(u.createdAt), fmtDate(u.lastLoginAt), String(u.deepUsed), String(u.deepLeft)]
                         .forEach((text) => {
                             const td = document.createElement('td');
                             td.textContent = text;
@@ -335,8 +405,9 @@
         function userText(u) {
             const tier = { member: '会员', user: '免费用户' }[u.tier] || u.tier;
             const deep = u.deep || {};
-            return `${u.email} · ${tier}` +
-                (u.memberUntil ? ` · 会员至 ${fmtDate(u.memberUntil)}${u.memberPlan === 'year' ? '（年卡）' : ''}` : '') +
+            const plan = u.membership || (u.memberPlan === 'year' ? '年卡' : u.memberPlan === 'month' ? '月卡' : tier);
+            return `${u.email} · ${plan}` +
+                (u.memberUntil ? ` · 至 ${fmtDate(u.memberUntil)}` : '') +
                 ` · 次数余额 ${u.credits}` +
                 ` · 深度解读 余额 ${deep.credits || 0}${deep.monthlyAllowance ? `，本月附送剩 ${deep.monthlyLeft} / ${deep.monthlyAllowance}` : ''}` +
                 ` · 邀请 ${u.referralCount} 人 · 注册于 ${fmtDate(u.createdAt)}`;
@@ -424,22 +495,29 @@
             } catch (e) { msg('list-msg', e.message); }
         });
 
-        $('u-grant').addEventListener('click', async () => {
+        async function grantUser(plan) {
             try {
                 const r = await api('grant', {
                     email: $('u-email').value.trim(),
                     days: $('u-days').value,
                     credits: $('u-credits').value,
-                    deep: $('u-deep').value
+                    deep: $('u-deep').value,
+                    plan: plan || ''
                 });
                 msg('u-msg', '已开通：' + userText(r.user), true);
+                loadUsers(usersPage);
             } catch (e) { msg('u-msg', e.message); }
-        });
+        }
+
+        $('u-grant').addEventListener('click', () => grantUser(''));
+        $('u-grant-month').addEventListener('click', () => grantUser('month'));
+        $('u-grant-year').addEventListener('click', () => grantUser('year'));
 
         $('u-lookup').addEventListener('click', async () => {
             try {
                 const r = await api('user', { email: $('u-email').value.trim() });
                 msg('u-msg', userText(r.user), true);
+                renderCasts(r.casts || []);
             } catch (e) { msg('u-msg', e.message); }
         });
 

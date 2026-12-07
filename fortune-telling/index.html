@@ -232,6 +232,10 @@
         <section id="result-page" class="page">
             <div class="content-wrapper result-wrapper">
                 <div class="page-header">
+                    <div class="reading-back" id="reading-back" hidden>
+                        <button type="button" id="reading-back-history">← 卦历</button>
+                        <button type="button" id="reading-back-account">← 我的</button>
+                    </div>
                     <h2 class="page-title">卦象解读</h2>
                     <p class="page-guide">先看盘，再读解读。本卦是处境，动爻是转折，变卦是趋向。</p>
                 </div>
@@ -447,6 +451,11 @@
                         </div>
                     </div>
 
+                    <div class="account-section" id="fate-section" hidden>
+                        <label>我的卦缘</label>
+                        <div id="fate-list"></div>
+                    </div>
+
                     <div class="account-section">
                         <label for="redeem-input">兑换码</label>
                         <div class="account-row">
@@ -477,6 +486,7 @@
         <div id="history-modal" class="modal">
             <div class="modal-content history-modal-content">
                 <button type="button" class="share-modal-close" id="history-modal-close" aria-label="关闭">×</button>
+                <button type="button" class="history-back" id="history-back-account">← 返回我的</button>
                 <h3>我的卦历</h3>
                 <p class="modal-hint">登录后起的卦自动保存，最多保留最近 200 条</p>
                 <div class="history-list" id="history-list"></div>

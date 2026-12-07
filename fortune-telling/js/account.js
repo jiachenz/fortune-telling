@@ -50,7 +50,9 @@ class AccountModule {
             companionDesc: $('companion-desc'),
             companionToggles: $('companion-toggles'),
             companionMemory: $('companion-memory'),
-            companionMail: $('companion-mail')
+            companionMail: $('companion-mail'),
+            fateSection: $('fate-section'),
+            fateList: $('fate-list')
         };
         this.captureReferral();
         this.bind();
@@ -256,6 +258,55 @@ class AccountModule {
         companionMemory.checked = settings.memory !== false;
         companionMail.checked = settings.mail !== false;
         companionSection.hidden = false;
+        this.renderFates();
+    }
+
+    // 会员的卦缘列表：只列已记下摘要的卦，点开原来的解读
+    async renderFates() {
+        const { fateSection, fateList } = this.el;
+        if (!fateSection || !fateList) return;
+        if (!this.companionLevel()) {
+            fateSection.hidden = true;
+            return;
+        }
+        fateSection.hidden = false;
+        fateList.textContent = '读取中…';
+        try {
+            const { items } = await this.call('historyList');
+            const fates = (items || []).filter((s) => s.memo && s.memo.matter);
+            fateList.textContent = '';
+            if (!fates.length) {
+                const empty = document.createElement('p');
+                empty.className = 'account-sub';
+                empty.textContent = '下一次解卦后会记在这里。';
+                fateList.appendChild(empty);
+                return;
+            }
+            const outcomes = { hit: '应验', partial: '部分应验', miss: '没应验' };
+            fates.forEach((s) => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'fate-item';
+                const matter = document.createElement('span');
+                matter.className = 'fate-matter';
+                matter.textContent = s.memo.matter;
+                const meta = document.createElement('span');
+                meta.className = 'fate-meta';
+                const memo = s.memo;
+                const status = memo.outcome
+                    ? outcomes[memo.outcome]
+                    : (memo.label ? `应期 ${memo.label}` : '已记下');
+                meta.textContent = `${this.formatDate(s.ts)} · ${status}`;
+                btn.append(matter, meta);
+                btn.addEventListener('click', () => {
+                    this.close();
+                    this.openRecord(s.id);
+                });
+                fateList.appendChild(btn);
+            });
+        } catch (e) {
+            fateList.textContent = e.message;
+        }
     }
 
     async saveCompanion() {
@@ -535,7 +586,7 @@ class AccountModule {
             meta.className = 'history-meta';
             const outcomes = { hit: '应验', partial: '部分应验', miss: '没应验' };
             const memo = s.memo || {};
-            const status = memo.outcome ? ` · ${outcomes[memo.outcome]}` : (memo.label ? ` · 应期 ${memo.label.split('（')[0]}` : '');
+            const status = memo.outcome ? ` · ${outcomes[memo.outcome]}` : (memo.label ? ` · 应期 ${memo.label}` : '');
             meta.textContent = this.formatDate(s.ts) + (s.followups ? ` · 追问 ${s.followups} 次` : '') + status;
             open.append(title, q, meta);
             open.addEventListener('click', () => this.openRecord(s.id));
@@ -603,6 +654,10 @@ class AccountModule {
 
         const closeHistory = () => el.historyModal.classList.remove('active');
         document.getElementById('history-modal-close').addEventListener('click', closeHistory);
+        document.getElementById('history-back-account').addEventListener('click', () => {
+            closeHistory();
+            this.open();
+        });
         el.historyModal.addEventListener('click', (e) => { if (e.target === el.historyModal) closeHistory(); });
     }
 }

@@ -1682,6 +1682,47 @@ body {
     color: var(--text-primary);
 }
 
+#fate-list {
+    max-height: 240px;
+    margin-top: 8px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+.fate-item {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    width: 100%;
+    margin-top: 8px;
+    padding: 8px 10px;
+    font-family: inherit;
+    text-align: left;
+    background: rgba(255, 255, 255, 0.72);
+    border: 1px solid rgba(139, 69, 19, 0.18);
+    border-radius: 8px;
+    cursor: pointer;
+}
+
+.fate-item:first-child {
+    margin-top: 0;
+}
+
+.fate-item:hover {
+    border-color: rgba(196, 30, 58, 0.45);
+}
+
+.fate-matter {
+    font-size: 14px;
+    color: var(--text-primary);
+}
+
+.fate-meta {
+    font-size: 12px;
+    color: var(--text-secondary);
+}
+
 /* 术语点按解释 */
 .term {
     padding: 0;
@@ -3022,6 +3063,39 @@ body {
     color: var(--ink-dark);
     background: linear-gradient(135deg, var(--gold), var(--gold-light));
     border-color: transparent;
+}
+
+.history-back {
+    display: inline-block;
+    margin: 0 0 8px;
+    padding: 0;
+    font-family: inherit;
+    font-size: 14px;
+    color: var(--primary-red);
+    background: none;
+    border: none;
+    cursor: pointer;
+}
+
+.reading-back {
+    display: flex;
+    justify-content: center;
+    gap: 16px;
+    margin-bottom: 8px;
+}
+
+.reading-back[hidden] {
+    display: none;
+}
+
+.reading-back button {
+    padding: 0;
+    font-family: inherit;
+    font-size: 14px;
+    color: var(--gold);
+    background: none;
+    border: none;
+    cursor: pointer;
 }
 
 .account-modal-content,
