@@ -132,6 +132,13 @@ function parseMemo(text, question) {
     };
 }
 
+// 模型没给出摘要时，仍按所问之事记一笔，避免会员解完卦却什么都看不到
+function fallbackMemo(question) {
+    const matter = String(question || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 20);
+    if (!matter) return null;
+    return { topic: '其他', matter, verdict: '', months: [] };
+}
+
 async function extractMemo(item, llm) {
     const messages = memoMessages(item);
     const { text, usage } = await llm(messages);
@@ -285,6 +292,7 @@ module.exports = {
     memoMessages,
     parseMemo,
     extractMemo,
+    fallbackMemo,
     defaultLlm,
     loadFollowups,
     upsertFollowup,

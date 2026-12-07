@@ -208,6 +208,16 @@ function grantMembership(user, days, now) {
     else if (!planActive || !user.memberPlan) user.memberPlan = 'month';
 }
 
+// 免费 / 体验会员（只有天数、没有月卡年卡）/ 月卡 / 年卡
+function membershipLabel(user, now) {
+    const t = now || Date.now();
+    if (!isMember(user, t)) return '免费';
+    const paid = user.planUntil > t;
+    if (paid && user.memberPlan === 'year') return '年卡';
+    if (paid && user.memberPlan === 'month') return '月卡';
+    return '体验会员';
+}
+
 // ------------------------------------------
 // 深度解读次数
 // ------------------------------------------
@@ -497,6 +507,9 @@ async function redeem(req, stores, deps, user) {
     }
     code.uses = (code.uses || 0) + 1;
     code.lastUsedAt = now;
+    const redeemer = { email: user.email, at: now };
+    if (code.maxUses === 1) code.redeemer = redeemer;
+    else code.redeemers = (code.redeemers || []).concat(redeemer).slice(-200);
     await stores.accounts.set(`c:${hash}`, code);
 
     let message;
@@ -633,10 +646,11 @@ async function prepareMemo(stores, deps, userId, input) {
     try {
         const id = quota.cleanId(input.historyId, 40);
         if (!id || !companionLevel(await loadUser(stores, userId))) return false;
+        const question = String(input.question || '').slice(0, 500);
         const memo = await extractMemoLimited(stores, deps, userId, {
-            question: String(input.question || '').slice(0, 500),
+            question,
             interpretation: input.interpretation
-        });
+        }) || companion.fallbackMemo(question);
         if (!memo) return false;
         await stores.history.set(pendingMemoKey(userId, id), { memo, mode: input.deep ? 'deep' : 'basic', at: Date.now() });
         return true;
@@ -661,7 +675,7 @@ async function historyMemo(req, stores, deps, user) {
         if (pending) await stores.history.del(pendingMemoKey(user.id, id));
         const memo = pending && pending.mode === mode
             ? pending.memo
-            : await extractMemoLimited(stores, deps, user.id, item);
+            : (await extractMemoLimited(stores, deps, user.id, item) || companion.fallbackMemo(item.question));
         if (!memo) return ok({ level, memo: null });
 
         const plan = companion.planFollowup(memo, item.ts);
@@ -931,6 +945,7 @@ function adminUserView(user) {
         tier: tierOf(user),
         memberUntil: user.memberUntil || null,
         memberPlan: user.memberPlan || null,
+        membership: membershipLabel(user),
         credits: user.credits || 0,
         deep: deepState(user),
         referralCount: user.referralCount || 0,
@@ -941,11 +956,19 @@ function adminUserView(user) {
 async function adminGrant(req, stores) {
     const user = await findUserByEmail(stores, req.body.email);
     if (!user) return fail(404, '该邮箱尚未注册');
-    const days = parseInt(req.body.days, 10) || 0;
+    const plan = ['month', 'year'].includes(req.body.plan) ? req.body.plan : '';
+    let days = parseInt(req.body.days, 10) || 0;
     const credits = parseInt(req.body.credits, 10) || 0;
     const deep = parseInt(req.body.deep, 10) || 0;
-    if (days < 0 || credits < 0 || deep < 0 || (!days && !credits && !deep)) return fail(400, '请填写要开通的天数或次数');
-    if (days) grantMembership(user, days);
+    if (days < 0 || credits < 0 || deep < 0 || (!days && !credits && !deep && !plan)) return fail(400, '请填写要开通的天数或次数');
+    if (plan && !days && !isMember(user)) days = plan === 'year' ? 365 : 30;
+    if (days && plan) addMemberDays(user, days);
+    else if (days) grantMembership(user, days);
+    if (plan) {
+        if (!isMember(user)) return fail(400, '还不是会员，请填写开通天数');
+        user.memberPlan = plan;
+        user.planUntil = user.memberUntil;
+    }
     if (credits) user.credits = (user.credits || 0) + credits;
     if (deep) user.deepCredits = (user.deepCredits || 0) + deep;
     await saveUser(stores, user);
@@ -955,7 +978,11 @@ async function adminGrant(req, stores) {
 async function adminUser(req, stores) {
     const user = await findUserByEmail(stores, req.body.email);
     if (!user) return fail(404, '该邮箱尚未注册');
-    return ok({ user: adminUserView(user) });
+    const index = (await stores.history.get(`hi:${user.id}`)) || [];
+    const casts = index
+        .map((s) => ({ ts: s.ts, followups: s.followups || 0 }))
+        .sort((a, b) => b.ts - a.ts);
+    return ok({ user: adminUserView(user), casts });
 }
 
 // 注册用户一览：只含邮箱、注册时间与深度解读用量，不含任何所问内容
@@ -967,12 +994,26 @@ async function adminUsers(req, stores) {
         if (!u || !u.email) continue;
         const gifted = u.deepGift ? (deepConfig().signupGift || 0) : 0;
         const giftLeft = u.deepGiftLeft || 0;
+        const index = (await stores.history.get(`hi:${u.id}`)) || [];
+        const now = Date.now();
+        const casts7 = index.filter((s) => s.ts >= now - 7 * DAY_MS).length;
+        const casts30 = index.filter((s) => s.ts >= now - 30 * DAY_MS).length;
+        const lastCastAt = index.reduce((m, s) => Math.max(m, s.ts || 0), 0) || null;
+        const activity = casts7 > 0 ? '活跃' : casts30 > 0 ? '近期' : index.length ? '沉寂' : '未起卦';
         users.push({
             email: u.email,
             createdAt: u.createdAt || null,
             lastLoginAt: u.lastLoginAt || null,
+            membership: membershipLabel(u),
+            memberUntil: isMember(u) ? u.memberUntil : null,
+            casts: index.length,
+            casts7,
+            casts30,
+            lastCastAt,
+            activity,
             deepUsed: Math.max(0, gifted - giftLeft),
-            deepLeft: u.deepCredits || 0
+            deepLeft: u.deepCredits || 0,
+            memos: index.filter((s) => s.memo).length
         });
     }
     users.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
@@ -988,13 +1029,47 @@ async function adminUsers(req, stores) {
     });
 }
 
+// 一个批次里每张码是谁用的。新兑换会记下邮箱；更早的单次码用 usedBy 反查
+async function adminBatchRedeemers(req, stores) {
+    const batchId = String(req.body.batchId || '');
+    if (!batchId) return fail(400, '缺少批次');
+    const rows = [];
+    const pending = [];
+    for (const key of await stores.accounts.list('c:')) {
+        const c = await stores.accounts.get(key);
+        if (!c || c.batchId !== batchId) continue;
+        let people = c.redeemers || (c.redeemer ? [c.redeemer] : []);
+        if (!people.length && c.usedBy) {
+            const u = await loadUser(stores, c.usedBy);
+            if (u) people = [{ email: u.email, at: c.lastUsedAt || null }];
+        }
+        const row = { code: c.campaign ? c.display : (c.display || '单次码'), uses: c.uses || 0, people };
+        rows.push(row);
+        if (!people.length && row.uses > 0) pending.push({ row, hash: key.slice(2) });
+    }
+    if (pending.length) {
+        const byHash = {};
+        pending.forEach((p) => { byHash[p.hash] = p.row; });
+        for (const key of await stores.accounts.list('u:')) {
+            const u = await stores.accounts.get(key);
+            (u && u.redeemed || []).forEach((hash) => {
+                const row = byHash[hash];
+                if (row && u.email) row.people.push({ email: u.email, at: null });
+            });
+        }
+    }
+    rows.sort((a, b) => b.uses - a.uses);
+    return ok({ rows });
+}
+
 const ADMIN_ACTIONS = {
     generate: adminGenerate,
     list: adminList,
     disable: adminDisable,
     grant: adminGrant,
     user: adminUser,
-    users: adminUsers
+    users: adminUsers,
+    batchRedeemers: adminBatchRedeemers
 };
 
 /**

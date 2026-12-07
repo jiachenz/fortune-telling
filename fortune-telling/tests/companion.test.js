@@ -203,9 +203,57 @@ test('解卦流预提炼的卦缘被 historyMemo 直接取用；模式不符或�
     assert.strictEqual(calls.length, 3);
 
     const failing = async () => { throw new Error('timeout'); };
-    assert.strictEqual(await account.prepareMemo(stores, { llm: failing }, userId, Object.assign({}, input, { historyId: 'h3' })), false, '失败静默');
+    assert.strictEqual(await account.prepareMemo(stores, { llm: failing }, userId, Object.assign({}, input, { historyId: 'h3' })), true, '模型失败时仍按所问记一笔');
     await c.saveReading('h3');
-    assert.strictEqual((await c.call('historyMemo', { id: 'h3' })).body.memo.matter, '跳槽去新公司', '没有暂存时兜底提炼');
+    assert.strictEqual((await c.call('historyMemo', { id: 'h3' })).body.memo.matter, '跳槽？');
+    assert.strictEqual(calls.length, 3, '已有暂存，不再调用模型');
+});
+
+test('兑换码记下使用者；360 天记为年卡', async () => {
+    const stores = { accounts: memStore(), history: memStore() };
+    const s = await signup(stores, 'year@example.com', 'dev-year');
+    const c = makeClient(stores, s, {});
+    const code = await c.gen('days', 360);
+    assert.strictEqual((await c.call('redeem', { code })).status, 200);
+
+    const users = await account.handleAdmin({ action: 'users', body: {} }, stores);
+    assert.strictEqual(users.body.users[0].email, 'year@example.com');
+    assert.strictEqual(users.body.users[0].membership, '年卡');
+
+    const batches = await account.handleAdmin({ action: 'list', body: {} }, stores);
+    const batchId = batches.body.batches[0].batchId;
+    const who = await account.handleAdmin({ action: 'batchRedeemers', body: { batchId } }, stores);
+    assert.strictEqual(who.body.rows[0].people[0].email, 'year@example.com');
+});
+
+test('后台可单独标成月卡或年卡，天数填 0 不追加', async () => {
+    const stores = { accounts: memStore(), history: memStore() };
+    const s = await signup(stores, 'fix-plan@example.com', 'dev-plan');
+    const user = await account.resolveUser(stores, s.cookie);
+    const until = Date.now() + 360 * 86400000;
+    user.memberUntil = until;
+    await stores.accounts.set(`u:${user.id}`, user);
+
+    const fixed = await account.handleAdmin({ action: 'grant', body: { email: 'fix-plan@example.com', plan: 'year', days: 0 } }, stores);
+    assert.strictEqual(fixed.body.user.membership, '年卡');
+    assert.strictEqual(fixed.body.user.memberUntil, until);
+
+    const month = await account.handleAdmin({ action: 'grant', body: { email: 'fix-plan@example.com', plan: 'month', days: 0 } }, stores);
+    assert.strictEqual(month.body.user.membership, '月卡');
+    assert.strictEqual(month.body.user.memberUntil, until);
+
+    const c = makeClient(stores, s, {});
+    await c.saveReading('h1');
+    const listed = await account.handleAdmin({ action: 'users', body: {} }, stores);
+    const row = listed.body.users.find((u) => u.email === 'fix-plan@example.com');
+    assert.strictEqual(row.casts, 1);
+    assert.strictEqual(row.casts7, 1);
+    assert.strictEqual(row.activity, '活跃');
+
+    const one = await account.handleAdmin({ action: 'user', body: { email: 'fix-plan@example.com' } }, stores);
+    assert.strictEqual(one.body.casts.length, 1);
+    assert.strictEqual(one.body.casts[0].followups, 0);
+    assert.strictEqual(one.body.casts[0].main, undefined);
 });
 
 test('同一卦改用深度解读后重新提炼摘要', async () => {
