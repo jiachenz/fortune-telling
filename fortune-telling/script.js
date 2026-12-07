@@ -748,7 +748,13 @@ function setupQuickCast() {
     });
 }
 
+function setReadingBack(visible) {
+    const bar = document.getElementById('reading-back');
+    if (bar) bar.hidden = !visible;
+}
+
 async function handleHexagramComplete(hexagramData) {
+    setReadingBack(false);
     state.historyId = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
     state.historyTs = Date.now();
     showPage('result');
@@ -962,6 +968,7 @@ function openHistoryRecord(item) {
     updateFollowUpLimit();
     renderShareCopies(hexagramData);
     if (tocModule) tocModule.build();
+    setReadingBack(true);
     window.scrollTo(0, 0);
 }
 
@@ -1405,6 +1412,11 @@ function bindEvents() {
     
     // 重新开始
     elements.restartBtn.addEventListener('click', handleRestartClick);
+
+    const backHistory = document.getElementById('reading-back-history');
+    const backAccount = document.getElementById('reading-back-account');
+    if (backHistory) backHistory.addEventListener('click', () => accountModule && accountModule.openHistory());
+    if (backAccount) backAccount.addEventListener('click', () => accountModule && accountModule.open());
     
     // 导出长图
     elements.exportPngBtn.addEventListener('click', handleExportPng);

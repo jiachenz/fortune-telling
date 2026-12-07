@@ -58,7 +58,7 @@ test('应期月份按节气换算成日期窗口', () => {
     assert.deepStrictEqual(companion.nextMonthWindow('寅', CAST), { start: SH('2027-02-04T00:00:00'), end: SH('2027-03-06T00:00:00') });
 
     const p = companion.planFollowup({ months: ['子', '丑'] }, CAST);
-    assert.strictEqual(p.label, '子月、丑月（约 12月7日–2月3日）');
+    assert.strictEqual(p.label, '子月（农历十一月，公历约 12月7日–1月5日）、丑月（农历十二月，公历约 1月6日–2月3日）');
     assert.strictEqual(p.from, SH('2026-12-07T00:00:00'));
     assert.strictEqual(p.to, SH('2027-02-04T00:00:00'));
     assert.strictEqual(p.remindAt, CAST + 3 * 86400000, '应期近在眼前时，提醒不早于起卦后 3 天');
@@ -99,7 +99,7 @@ test('月卡：记入卦缘、到期站内回访、反馈写回卦历；不发�
     const r = await c.call('historyMemo', { id: 'h1' });
     assert.strictEqual(r.body.level, 'member');
     assert.strictEqual(r.body.memo.matter, '跳槽去新公司');
-    assert.strictEqual(r.body.followup.label, '丑月（约 1月6日–2月3日）');
+    assert.strictEqual(r.body.followup.label, '丑月（农历十二月，公历约 1月6日–2月3日）');
     assert.strictEqual(r.body.followup.mail, false);
     assert.deepStrictEqual(await stores.history.list('fq:'), [], '月卡不排邮件提醒');
 
@@ -156,13 +156,13 @@ test('年卡：应期邮件提醒只发一次、过往卦缘进提示词、可�
     assert.deepStrictEqual(await account.runCompanionReminders(stores, deps, remindAt), { processed: 1, sent: 1 });
     assert.strictEqual(mails[0].to, 'c@example.com');
     assert.match(mails[0].subject, /跳槽去新公司/);
-    assert.match(mails[0].text, /子月、丑月/);
+    assert.match(mails[0].text, /子月（农历十一月/);
     assert.deepStrictEqual(await account.runCompanionReminders(stores, deps, remindAt), { processed: 0, sent: 0 }, '发过即删');
 
     const memory = await account.companionMemory(stores, userId);
     assert.strictEqual(memory.count, 1);
     assert.match(memory.text, /【过往卦缘】/);
-    assert.match(memory.text, /问「跳槽去新公司」（事业）；得雷火丰之雷泽归妹；当时结论：偏成，过程有拖延；应期：子月、丑月/);
+    assert.match(memory.text, /问「跳槽去新公司」（事业）；得雷火丰之雷泽归妹；当时结论：偏成，过程有拖延；应期：子月（农历十一月/);
 
     await c.call('companionSave', { memory: false, mail: false });
     assert.strictEqual((await account.companionMemory(stores, userId)).count, 0);
@@ -192,7 +192,7 @@ test('解卦流预提炼的卦缘被 historyMemo 直接取用；模式不符或�
     await c.saveReading('h1');
     const r = await c.call('historyMemo', { id: 'h1' });
     assert.strictEqual(r.body.memo.matter, '跳槽去新公司');
-    assert.strictEqual(r.body.followup.label, '丑月（约 1月6日–2月3日）');
+    assert.strictEqual(r.body.followup.label, '丑月（农历十二月，公历约 1月6日–2月3日）');
     assert.strictEqual(calls.length, 1, '取用暂存，不再调用模型');
     assert.deepStrictEqual(await stores.history.list('pm:'), [], '取用后删除暂存');
 
